@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/lauwk-logo.svg" alt="Lauwk logo" width="180">
+</p>
+
 # Lauwk
 
 Lauwk is an independent, privacy-focused messaging project built around private one-to-one conversations and private groups. Its goals are end-to-end encryption by default, strong account and device security, minimal data collection, and no advertising or tracking.
