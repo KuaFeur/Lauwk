@@ -2,7 +2,7 @@
 
 Lauwk is an independent, privacy-focused messaging project built around private one-to-one conversations and private groups. Its goals are end-to-end encryption by default, strong account and device security, minimal data collection, and no advertising or tracking.
 
-**Project status:** early design and security-foundation stage. The technology stack and cryptographic protocol have not yet been selected. Security properties described here are requirements, not claims of implemented functionality.
+**Project status:** early design and security-foundation stage. The project is committed to a Rust codebase for both the web client and future applications. Initial development will focus exclusively on the web version; native/desktop applications will follow once the web version is stable. The Rust web framework and cryptographic protocol have not yet been selected. Security properties described here are requirements, not claims of implemented functionality.
 
 ## Project principles
 
@@ -10,7 +10,15 @@ Lauwk is an independent, privacy-focused messaging project built around private 
 - End-to-end encryption as a baseline requirement for messages, attachments and calls.
 - Security-first engineering: threat modelling, strict authorization, abuse controls and independent review.
 - Data minimisation, transparent retention and no advertising or tracking.
-- Android, web, Windows and Linux are intended client platforms.
+- **Rust throughout:** web first; additional applications after web stability.
+
+## Development strategy
+
+1. Build and secure the Rust web application first.
+2. Stabilise its architecture, API, security controls and user experience.
+3. Reuse the Rust core and shared protocol implementation when developing additional applications.
+
+The exact Rust web framework and client architecture will be selected through a documented architecture decision, considering browser support, WebAssembly constraints, cryptographic library compatibility and maintainability.
 
 ## Documentation
 
