@@ -1,47 +1,49 @@
 # Architecture
 
-**Status:** proposal only. No programming language, framework, database or cryptographic protocol is approved by this document.
+**Status:** Rust is the committed implementation language. The first deliverable is the web application. Framework, runtime, database and cryptographic protocol selections remain open and must be recorded in architecture decision records (ADRs).
 
 ## Product boundaries
 
 Lauwk provides private one-to-one conversations and private groups. Public channels, public posts, public feeds and public content discovery are explicitly excluded.
 
-Target clients:
+## Platform strategy
 
-- Android
-- Web
-- Windows
-- Linux
+- **Phase 1 — Web:** develop, secure and stabilise the complete web experience first.
+- **Phase 2 — Applications:** begin additional applications only after the web version meets agreed stability, security and operational criteria.
+- **Language:** Rust for the web application and future applications. Shared Rust crates should hold domain logic and protocol code where practical.
+- **Browser boundary:** browser-specific code may require WebAssembly and browser APIs. Native Rust code cannot simply be assumed to compile to WASM; dependencies must be checked for target compatibility.
 
-The official service is intended to be operated by the Lauwk organisation. Public source availability and the licence model remain undecided.
+The precise web framework, rendering model (server-side, client-side or hybrid), WASM boundary and future desktop/mobile shell remain undecided.
 
 ## Logical components
 
 ```mermaid
 flowchart TB
-  A[Android / Web / Desktop clients] -->|TLS 1.3| E[Edge proxy and abuse controls]
-  E --> API[Authenticated API]
+  B[Browser / Rust web client] -->|HTTPS / TLS 1.3| E[Edge proxy and abuse controls]
+  E --> API[Rust application API]
   API --> AUTH[Identity and device registry]
   API --> MSG[Message routing]
   API --> META[(Minimal metadata store)]
   API --> OBJ[(Encrypted attachment storage)]
-  A <-->|E2EE payloads| MSG
-  A <-->|End-to-end encrypted media| CALL[Call signalling]
+  B <-->|E2EE ciphertext| MSG
+  B <-->|Encrypted media path| CALL[Call signalling]
   CALL --> RTC[WebRTC media transport]
+  FUTURE[Future Rust applications] -. after web stability .-> API
 ```
 
-This is a logical diagram, not a deployment topology. Message routing must handle ciphertext and routing metadata only; it must not require plaintext access.
+This is a logical diagram, not a deployment topology. Message routing must handle ciphertext and routing metadata only; it must not require plaintext access. The browser client and server are distinct trust boundaries even if both are written in Rust.
 
 ## Proposed separation of responsibilities
 
-- **Clients:** generate and protect device keys, encrypt/decrypt content, enforce local privacy controls and display verified device state.
+- **Web client:** generate and protect device keys, encrypt/decrypt content, enforce local privacy controls and display verified device state. Browser storage limitations and XSS resistance require explicit design.
 - **Edge layer:** TLS termination, request-size limits, connection limits, coarse abuse mitigation and safe HTTP errors.
-- **API:** authentication, authorization, validation, device management and rate limiting.
+- **Rust application/API:** authentication, authorization, validation, device management and rate limiting.
 - **Message routing:** deliver opaque encrypted envelopes and manage delivery acknowledgements.
 - **Metadata store:** retain only operational state that has a documented purpose and retention period.
 - **Object storage:** store encrypted blobs; never receive plaintext attachment keys.
 - **Call signalling:** exchange connection setup data. Media encryption and key management require a separately reviewed design.
 - **Operations:** backups, monitoring and incident response with strict access controls and minimised logs.
+- **Shared Rust crates:** consider reusable domain types, protocol adapters and validation logic, while keeping browser-only and server-only capabilities separated.
 
 ## Core invariants
 
@@ -52,16 +54,20 @@ This is a logical diagram, not a deployment topology. Message routing must handl
 5. Revoked devices must not receive future messages or group secrets.
 6. All untrusted input must be validated and bounded before expensive processing.
 7. No feature may introduce public discovery or public content surfaces.
+8. Browser-specific code must not expose secrets through unsafe JavaScript interop, logs, URLs or persistent storage.
+9. Future applications must interoperate with the web client through a versioned, documented protocol.
 
 ## Decisions still open
 
-- Backend language and framework.
-- Client framework and native-platform strategy.
+- Rust web framework and rendering model.
+- Server runtime and API architecture.
+- WASM boundary and browser cryptography strategy.
 - Database and object-storage implementation.
 - Message queue / delivery architecture.
 - Group protocol and multi-device key model.
 - Call media key management and group-call design.
 - Account recovery and key backup model.
 - Hosting topology, disaster recovery and operational retention.
+- Stability criteria required before starting additional applications.
 
-These decisions must be recorded with rationale, threat analysis and migration implications before implementation.
+These decisions must be recorded with rationale, threat analysis, browser compatibility, dependency audit status and migration implications before implementation.
