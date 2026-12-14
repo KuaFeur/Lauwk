@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/lauwk-logo.svg" alt="Lauwk logo" width="180">
+  <img src="assets/lauwk-logo.svg" alt="Lauwk duck mascot logo" width="180">
 </p>
 
 # Lauwk
@@ -30,6 +30,7 @@ The exact Rust web framework and client architecture will be selected through a 
 - [Threat model](docs/THREAT_MODEL.md)
 - [Cryptography requirements](docs/CRYPTOGRAPHY.md)
 - [Privacy design](docs/PRIVACY.md)
+- [Brand assets and app icon guidelines](docs/BRAND.md)
 - [Security policy](SECURITY.md)
 - [Development roadmap](docs/ROADMAP.md)
 - [Contributing](CONTRIBUTING.md)
