@@ -1,19 +1,29 @@
 # Security-first development roadmap
 
-This roadmap tracks the five foundation priorities. Items are not complete merely because documentation exists; each requires review and evidence.
+This roadmap tracks the five foundation priorities and the staged Rust delivery plan. Items are not complete merely because documentation exists; each requires review and evidence.
+
+## Platform strategy
+
+- [x] Commit to Rust for the web application and future applications.
+- [x] Make the web version the sole initial development target.
+- [ ] Select and document the Rust web framework, server runtime and WASM boundary.
+- [ ] Define measurable web stability and security gates.
+- [ ] Start additional applications only after the web version meets those gates.
 
 ## 1. Architecture and threat model
 
 - [x] Publish an initial logical architecture.
 - [x] Identify assets, trust boundaries and principal threats.
-- [ ] Select backend, client, storage and delivery technologies.
+- [x] Record Rust-first and web-first delivery strategy.
+- [ ] Select Rust web framework, runtime, storage and delivery technologies.
 - [ ] Review the threat model with an independent security specialist.
 - [ ] Record architecture decision records (ADRs).
 
 ## 2. Cryptographic protocol
 
 - [x] Publish protocol requirements and evaluation candidates.
-- [ ] Select established protocols and maintained implementations.
+- [ ] Select established protocols and maintained Rust-compatible implementations.
+- [ ] Verify browser/WASM compatibility and secure key storage constraints.
 - [ ] Specify identity, devices, 1:1 sessions, groups and key lifecycle.
 - [ ] Specify attachments, voice/video calls and recovery.
 - [ ] Assess hybrid post-quantum migration and downgrade resistance.
@@ -31,18 +41,22 @@ This roadmap tracks the five foundation priorities. Items are not complete merel
 
 - [x] Add a pull-request dependency review workflow.
 - [x] Add Dependabot updates for GitHub Actions.
-- [ ] Choose application ecosystems after the stack is approved.
-- [ ] Add language-specific SAST, secret scanning and dependency auditing.
+- [ ] Add Rust formatting checks (`cargo fmt --check`).
+- [ ] Add Rust linting (`cargo clippy`) with an agreed warning policy.
+- [ ] Add tests and dependency auditing (`cargo audit` / `cargo deny`, after dependency policy is defined).
 - [ ] Protect release workflows and signing keys.
 - [ ] Require passing checks and human review before release.
 
 ## 5. Implementation gates
 
+- [ ] Establish Rust workspace and web application skeleton.
 - [ ] Build authentication, authorisation and device foundations.
 - [ ] Implement rate limits, payload limits and explicit HTTP 429 behaviour.
 - [ ] Add automated security, fuzz, abuse and isolation tests.
+- [ ] Define web stability criteria and meet them.
 - [ ] Run an external penetration test.
 - [ ] Resolve critical/high findings before public launch.
+- [ ] Begin additional Rust applications only after web stability is accepted.
 
 ## Release rule
 
