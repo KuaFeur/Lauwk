@@ -10,6 +10,8 @@ Lauwk is an early-stage privacy-focused private messaging project. Security and 
 
 ## Contribution requirements
 
+- Use Rust for application and shared core code.
+- Keep browser-specific and server-only capabilities separated.
 - Keep changes focused and explain the security impact.
 - Never add custom cryptography or substitute an unaudited primitive.
 - Never log plaintext messages, secrets, credentials or private keys.
@@ -18,7 +20,8 @@ Lauwk is an early-stage privacy-focused private messaging project. Security and 
 - Add tests for authorization boundaries, abuse limits and failure cases.
 - Document new data collection, retention and third-party services.
 - Do not add analytics, advertising SDKs or tracking without explicit project approval.
+- Do not introduce application-platform work before the web-first stability milestone without prior agreement.
 
 ## Current development status
 
-The technology stack and licence are not yet selected. Avoid introducing framework-specific scaffolding until the relevant architecture decision is accepted.
+The Rust language and web-first rollout are decided. The Rust web framework, server runtime, WASM boundary, cryptographic protocol and licence are not yet selected. Avoid introducing framework-specific scaffolding until the relevant architecture decision is accepted.
