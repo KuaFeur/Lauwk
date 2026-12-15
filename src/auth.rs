@@ -1,0 +1,557 @@
+use argon2::{
+    Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version,
+    password_hash::{SaltString, rand_core::OsRng},
+};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use rand_core::RngCore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, Row};
+use std::sync::Arc;
+use uuid::Uuid;
+
+const SESSION_COOKIE: &str = "lauwk_session";
+const SESSION_SECONDS: i64 = 30 * 24 * 60 * 60;
+const PASSWORD_MIN_BYTES: usize = 12;
+const PASSWORD_MAX_BYTES: usize = 1024;
+
+#[derive(Clone)]
+pub struct AuthState {
+    pool: PgPool,
+    public_origin: Arc<str>,
+    secure_cookie: bool,
+    dummy_password_hash: Arc<str>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegisterRequest {
+    email: String,
+    password: String,
+    display_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginRequest {
+    email: String,
+    password: String,
+}
+
+#[derive(Debug, Serialize)]
+struct PublicUser {
+    id: Uuid,
+    email: String,
+    display_name: String,
+}
+
+#[derive(Serialize)]
+struct UserResponse {
+    user: PublicUser,
+}
+
+#[derive(Serialize)]
+struct ErrorResponse {
+    error: &'static str,
+}
+
+#[derive(Debug)]
+struct ApiError {
+    status: StatusCode,
+    message: &'static str,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, message: &'static str) -> Self {
+        Self { status, message }
+    }
+
+    fn internal() -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "Une erreur interne est survenue.")
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let mut response = (
+            self.status,
+            Json(ErrorResponse { error: self.message }),
+        )
+            .into_response();
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        );
+        response
+    }
+}
+
+pub async fn initialize(
+    pool: PgPool,
+    public_origin: String,
+    secure_cookie: bool,
+) -> Result<AuthState, Box<dyn std::error::Error + Send + Sync>> {
+    let origin = public_origin.trim_end_matches('/').to_owned();
+    if !(origin.starts_with("https://")
+        || origin.starts_with("http://localhost")
+        || origin.starts_with("http://127.0.0.1"))
+        || origin.contains('*')
+        || origin[origin.find("://").unwrap_or(0) + 3..].contains('/')
+    {
+        return Err("PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into());
+    }
+
+    sqlx::migrate!("./migrations").run(&pool).await?;
+
+    let dummy_password_hash = hash_password("lauwk-dummy-password-never-used").map_err(|_| {
+        std::io::Error::other("could not initialize password hashing")
+    })?;
+
+    Ok(AuthState {
+        pool,
+        public_origin: Arc::from(origin),
+        secure_cookie,
+        dummy_password_hash: Arc::from(dummy_password_hash),
+    })
+}
+
+pub fn router(state: AuthState) -> Router {
+    Router::new()
+        .route("/register", post(register))
+        .route("/login", post(login))
+        .route("/logout", post(logout))
+        .route("/me", get(me))
+        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
+        .with_state(state)
+}
+
+async fn register(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+    Json(input): Json<RegisterRequest>,
+) -> Result<Response, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let email = normalize_email(&input.email)
+        .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Adresse e-mail invalide."))?;
+    validate_password(&input.password)?;
+    let display_name = validate_display_name(&input.display_name)?;
+
+    enforce_rate_limit(&state, "register", &email, 5).await?;
+
+    let password = input.password;
+    let password_hash = tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+
+    let user_id = Uuid::new_v4();
+    let token = create_session_token();
+    let token_hash = hash_session_token(&token);
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+
+    let insert_user = sqlx::query(
+        "INSERT INTO users (id, email, display_name, password_hash) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(user_id)
+    .bind(&email)
+    .bind(&display_name)
+    .bind(&password_hash)
+    .execute(&mut *tx)
+    .await;
+
+    if let Err(error) = insert_user {
+        if let sqlx::Error::Database(database_error) = &error {
+            if database_error.code().as_deref() == Some("23505") {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "Impossible de créer un compte avec ces informations.",
+                ));
+            }
+        }
+        return Err(ApiError::internal());
+    }
+
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, token_hash, expires_at) \
+         VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 second'))",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user_id)
+    .bind(token_hash)
+    .bind(SESSION_SECONDS as f64)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+
+    let response = (
+        StatusCode::CREATED,
+        Json(UserResponse {
+            user: PublicUser {
+                id: user_id,
+                email,
+                display_name,
+            },
+        }),
+    )
+        .into_response();
+
+    Ok(with_session_cookie(response, &state, &token))
+}
+
+async fn login(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+    Json(input): Json<LoginRequest>,
+) -> Result<Response, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let email = normalize_email(&input.email)
+        .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Adresse e-mail invalide."))?;
+    if input.password.is_empty() || input.password.len() > PASSWORD_MAX_BYTES {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "Adresse e-mail ou mot de passe incorrect.",
+        ));
+    }
+
+    enforce_rate_limit(&state, "login", &email, 10).await?;
+
+    let row = sqlx::query(
+        "SELECT id, email, display_name, password_hash, disabled_at IS NULL AS enabled \
+         FROM users WHERE email = $1",
+    )
+    .bind(&email)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+
+    let (candidate_hash, user) = match row {
+        Some(row) => {
+            let hash: String = row.try_get("password_hash").map_err(|_| ApiError::internal())?;
+            let enabled: bool = row.try_get("enabled").map_err(|_| ApiError::internal())?;
+            let user = if enabled {
+                Some(PublicUser {
+                    id: row.try_get("id").map_err(|_| ApiError::internal())?,
+                    email: row.try_get("email").map_err(|_| ApiError::internal())?,
+                    display_name: row.try_get("display_name").map_err(|_| ApiError::internal())?,
+                })
+            } else {
+                None
+            };
+            (hash, user)
+        }
+        None => (state.dummy_password_hash.to_string(), None),
+    };
+
+    let password = input.password;
+    let valid = tokio::task::spawn_blocking(move || verify_password(&password, &candidate_hash))
+        .await
+        .map_err(|_| ApiError::internal())?;
+
+    let user = match (valid, user) {
+        (true, Some(user)) => user,
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "Adresse e-mail ou mot de passe incorrect.",
+            ));
+        }
+    };
+
+    let token = create_session_token();
+    let token_hash = hash_session_token(&token);
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, token_hash, expires_at) \
+         VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 second'))",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user.id)
+    .bind(token_hash)
+    .bind(SESSION_SECONDS as f64)
+    .execute(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+
+    let response = (StatusCode::OK, Json(UserResponse { user })).into_response();
+    Ok(with_session_cookie(response, &state, &token))
+}
+
+async fn logout(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_same_origin(&state, &headers)?;
+    if let Some(token) = session_cookie(&headers) {
+        let token_hash = hash_session_token(token);
+        sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+            .bind(token_hash)
+            .execute(&state.pool)
+            .await
+            .map_err(|_| ApiError::internal())?;
+    }
+
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let mut cookie = format!(
+        "{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+    );
+    if state.secure_cookie {
+        cookie.push_str("; Secure");
+    }
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(|_| ApiError::internal())?,
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
+}
+
+async fn me(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let token = session_cookie(&headers)
+        .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
+    let token_hash = hash_session_token(token);
+
+    let row = sqlx::query(
+        "SELECT u.id, u.email, u.display_name \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash = $1 AND s.expires_at > NOW() AND u.disabled_at IS NULL",
+    )
+    .bind(token_hash)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or(ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "Session invalide ou expirée.",
+    ))?;
+
+    let user = PublicUser {
+        id: row.try_get("id").map_err(|_| ApiError::internal())?,
+        email: row.try_get("email").map_err(|_| ApiError::internal())?,
+        display_name: row.try_get("display_name").map_err(|_| ApiError::internal())?,
+    };
+
+    let mut response = (StatusCode::OK, Json(UserResponse { user })).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
+}
+
+fn require_same_origin(state: &AuthState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    if origin == Some(state.public_origin.as_ref()) {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "Origine de la requête refusée.",
+        ))
+    }
+}
+
+async fn enforce_rate_limit(
+    state: &AuthState,
+    action: &str,
+    email: &str,
+    limit: i64,
+) -> Result<(), ApiError> {
+    let bucket = Sha256::digest(format!("{action}:{email}").as_bytes()).to_vec();
+    let attempts: i64 = sqlx::query_scalar(
+        "INSERT INTO auth_rate_limits (bucket_hash, window_started_at, attempts) \
+         VALUES ($1, NOW(), 1) \
+         ON CONFLICT (bucket_hash) DO UPDATE SET \
+           attempts = CASE \
+             WHEN auth_rate_limits.window_started_at <= NOW() - INTERVAL '15 minutes' THEN 1 \
+             ELSE auth_rate_limits.attempts + 1 \
+           END, \
+           window_started_at = CASE \
+             WHEN auth_rate_limits.window_started_at <= NOW() - INTERVAL '15 minutes' THEN NOW() \
+             ELSE auth_rate_limits.window_started_at \
+           END \
+         RETURNING attempts",
+    )
+    .bind(bucket)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+
+    if attempts == 1 {
+        let _ = sqlx::query(
+            "DELETE FROM auth_rate_limits WHERE window_started_at < NOW() - INTERVAL '1 day'",
+        )
+        .execute(&state.pool)
+        .await;
+    }
+
+    if attempts > limit {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Trop de tentatives. Réessaie dans quinze minutes.",
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_email(value: &str) -> Option<String> {
+    let email = value.trim();
+    if email.is_empty() || email.len() > 254 || !email.is_ascii() {
+        return None;
+    }
+    let (local, domain) = email.split_once('@')?;
+    if local.is_empty()
+        || local.len() > 64
+        || domain.is_empty()
+        || !domain.contains('.')
+        || email.matches('@').count() != 1
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || local.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        || domain.bytes().any(|b| {
+            !(b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        })
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+    {
+        return None;
+    }
+    Some(email.to_ascii_lowercase())
+}
+
+fn validate_display_name(value: &str) -> Result<String, ApiError> {
+    let name = value.trim();
+    let count = name.chars().count();
+    if !(2..=40).contains(&count) || name.chars().any(char::is_control) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Le nom affiché doit contenir entre 2 et 40 caractères.",
+        ));
+    }
+    Ok(name.to_owned())
+}
+
+fn validate_password(password: &str) -> Result<(), ApiError> {
+    if !(PASSWORD_MIN_BYTES..=PASSWORD_MAX_BYTES).contains(&password.len()) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Le mot de passe doit contenir au moins 12 caractères et au maximum 1 024 octets.",
+        ));
+    }
+    Ok(())
+}
+
+fn argon2id() -> Argon2<'static> {
+    let params = Params::new(19 * 1024, 2, 1, None).expect("valid Argon2id parameters");
+    Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, params)
+}
+
+fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error> {
+    let salt = SaltString::generate(&mut OsRng);
+    Ok(argon2id()
+        .hash_password(password.as_bytes(), &salt)?
+        .to_string())
+}
+
+fn verify_password(password: &str, encoded_hash: &str) -> bool {
+    PasswordHash::new(encoded_hash)
+        .ok()
+        .is_some_and(|parsed| argon2id().verify_password(password.as_bytes(), &parsed).is_ok())
+}
+
+fn create_session_token() -> String {
+    let mut bytes = [0_u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn hash_session_token(token: &str) -> Vec<u8> {
+    Sha256::digest(token.as_bytes()).to_vec()
+}
+
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    raw.split(';').find_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        if name == SESSION_COOKIE && !value.is_empty() && value.len() <= 64 {
+            Some(value)
+        } else {
+            None
+        }
+    })
+}
+
+fn with_session_cookie(mut response: Response, state: &AuthState, token: &str) -> Response {
+    let mut cookie = format!(
+        "{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Lax"
+    );
+    if state.secure_cookie {
+        cookie.push_str("; Secure");
+    }
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).expect("generated session cookie is valid"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn email_is_normalized_and_bounded() {
+        assert_eq!(
+            normalize_email("  Alice.Example@Example.COM "),
+            Some("alice.example@example.com".to_owned())
+        );
+        assert!(normalize_email("a@example").is_none());
+        assert!(normalize_email("a@@example.com").is_none());
+        assert!(normalize_email("a b@example.com").is_none());
+        assert!(normalize_email("' OR 1=1 --").is_none());
+    }
+
+    #[test]
+    fn display_name_rejects_control_characters() {
+        assert!(validate_display_name("Alice").is_ok());
+        assert!(validate_display_name("A").is_err());
+        assert!(validate_display_name("Alice\nAdmin").is_err());
+    }
+
+    #[test]
+    fn session_tokens_are_random_and_url_safe() {
+        let first = create_session_token();
+        let second = create_session_token();
+        assert_ne!(first, second);
+        assert_eq!(URL_SAFE_NO_PAD.decode(first).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn password_hashes_are_not_reversible_and_verify() {
+        let hash = hash_password("a-long-test-password").unwrap();
+        assert!(verify_password("a-long-test-password", &hash));
+        assert!(!verify_password("wrong-password", &hash));
+        assert!(hash.starts_with("$argon2id$"));
+    }
+}
