@@ -1,0 +1,48 @@
+# Account authentication
+
+## Current scope
+
+The initial implementation supports email/password registration, login, current-session lookup and logout. It does not yet implement messaging, email verification, password reset, MFA/passkeys, device management or account deletion.
+
+## HTTP API
+
+All endpoints are same-origin and use JSON except logout's empty 204 response.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | /api/auth/register | Create account and start a session |
+| POST | /api/auth/login | Authenticate and start a session |
+| POST | /api/auth/logout | Revoke the current session |
+| GET | /api/auth/me | Return the current authenticated account |
+
+Registration accepts email, display_name and password. Login accepts email and password. Unknown JSON fields are rejected. The request body limit is 16 KiB. Passwords must contain at least 12 bytes and no more than 1,024 bytes.
+
+## Database
+
+The embedded SQLx migration creates:
+- users: account identifier, normalized email, display name, Argon2id verifier and account disable timestamp.
+- sessions: account reference, SHA-256 digest of the opaque session token, creation and expiry timestamps.
+- auth_rate_limits: hashed action/email buckets and a 15-minute attempt window.
+
+All untrusted values are passed using SQLx .bind() parameters. SQL text is static. Do not interpolate account input into SQL, and do not use user-controlled table or column identifiers.
+
+## Passwords and sessions
+
+Passwords use Argon2id with 19 MiB memory, two iterations and one lane, with a unique random salt. Hashing and verification run in Tokio's blocking pool, with at most four concurrent Argon2 operations per process.
+
+A session token is generated from 32 bytes of operating-system randomness and encoded as URL-safe Base64. The raw token is only sent in a cookie; PostgreSQL stores its SHA-256 digest. The cookie is HttpOnly, SameSite=Lax, Secure by default, scoped to /, and expires after 30 days. Logout deletes the server-side session row.
+
+## CSRF and abuse controls
+
+POST endpoints require an exact Origin match against PUBLIC_ORIGIN. The cookie is SameSite=Lax. Authentication attempts are rate-limited per normalized email and action: five registrations or ten login attempts per 15-minute window. A process-local semaphore bounds concurrent password hashing.
+
+The email-based limiter does not replace edge-level IP/network abuse protection. The deployment must use HTTPS and keep COOKIE_SECURE=true.
+
+## Outstanding work before public launch
+
+- Verify email ownership before enabling normal account use.
+- Design secure password recovery and account deletion.
+- Add MFA/passkeys and account/session management.
+- Add edge-level network throttling and abuse monitoring.
+- Add database-backed integration tests, migration/restore tests and an independent security review.
+- Complete privacy/legal notices for the actual account data collected and retention periods.
