@@ -55,11 +55,11 @@ This packaging choice does not make the database contents encrypted at rest. Hos
 |---|---|
 | Network interception | TLS 1.3, certificate validation, E2EE |
 | Server/database compromise | Client-side encryption, least privilege, encrypted backups |
-| Account takeover | Argon2id password hashing, passkeys/2FA, session revocation, rate limits |
+| Account takeover | Argon2id password hashing, opaque hashed session tokens, origin checks, rate limits and session revocation; passkeys/2FA remain future work |
 | Device theft | Local secure storage, device lock integration, remote revocation |
 | Replay or message tampering | Protocol-level nonces, sequence/state validation and authenticated encryption |
 | Cross-user data access | Server-side authorization on every operation; tenant/conversation isolation tests |
-| Injection and parser abuse | Strict schemas, parameterized queries, output encoding, bounded parsers |
+| Injection and parser abuse | Strict request schemas, SQLx bound parameters, output encoding with DOM text APIs, 16 KiB JSON body limit and bounded password inputs |
 | Abuse and resource exhaustion | Per-action quotas, 429 responses, concurrency and payload limits |
 | Malicious uploads | Size/type limits, isolated processing, opaque encrypted storage |
 | Database credential or volume theft | Loopback-only listeners, restricted filesystem permissions, encrypted backups, credential rotation procedure |
@@ -85,3 +85,12 @@ Other expected responses include 401 for missing/invalid authentication, 403 for
 ## 8. Review requirements
 
 Review this model whenever a new data flow, client platform, cryptographic protocol, account recovery method or privileged service is introduced. Before public launch, commission an independent security assessment and publish a remediation process.
+
+
+## 9. Implemented account controls and remaining gaps
+
+The initial account implementation uses PostgreSQL-backed users and sessions. Passwords are never stored directly: Argon2id verifiers use a per-password random salt and the OWASP baseline parameters of 19 MiB memory, two iterations and one lane. Session cookies contain a random 256-bit bearer token; PostgreSQL stores only its SHA-256 digest. Cookies are HttpOnly, SameSite=Lax and Secure by default, with a 30-day absolute lifetime. Logout revokes the current session.
+
+Registration and login require an exact configured Origin on state-changing requests. Authentication attempts are rate-limited per normalized email and action in PostgreSQL, and concurrent password-hash operations are bounded to protect memory and CPU. Login errors do not disclose whether an account exists. Request bodies and password lengths are bounded. SQL statements use positional PostgreSQL bind parameters for all user-controlled values.
+
+These controls do not yet provide email verification, password reset, MFA/passkeys, per-network/IP throttling, device management, account deletion or an independent security audit. The email-based limiter is not a substitute for edge-level abuse protection. Registration should not be considered production-ready until email verification and recovery flows are designed and tested. SQL parameterization prevents injection through bound values, but dynamic SQL identifiers must never be sourced from user input.
