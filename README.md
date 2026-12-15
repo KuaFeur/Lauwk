@@ -27,7 +27,7 @@ The published Docker image bundles the following processes:
 
 PostgreSQL and Redis are private to the container and are not exposed as Docker ports. The entrypoint initializes both stores on first start, waits for readiness, and supervises all three processes. The application receives `DATABASE_URL` and `REDIS_URL` for future development. The current landing page does not yet use either database.
 
-Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a persistent volume when running the image outside Pelican. PostgreSQL credentials are generated on first start if `POSTGRES_PASSWORD` is unset; the generated secret is stored in the data directory and reused on later starts.
+Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a persistent volume when running the image outside Pelican. The application database role and separate PostgreSQL administrator credential are generated on first start. Their secrets are stored as root-readable-only files in the data directory and reused on later starts. The application receives only the restricted role's `DATABASE_URL`, never the administrator credential.
 
 ## Principles
 
