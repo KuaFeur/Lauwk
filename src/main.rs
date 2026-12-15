@@ -13,6 +13,7 @@ const LANDING: &str = include_str!("../web/index.html");
 const CSS: &str = include_str!("../web/styles.css");
 const MOTION: &str = include_str!("../web/motion.js");
 const LOGO: &str = include_str!("../assets/lauwk-logo.svg");
+const FAVICON: &str = include_str!("../assets/favicon.svg");
 const LEGAL_CSS: &str = include_str!("../web/legal.css");
 const LEGAL_NOTICES: &str = include_str!("../web/mentions-legales.html");
 const PRIVACY: &str = include_str!("../web/confidentialite.html");
@@ -49,6 +50,13 @@ async fn logo() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str
             header::HeaderValue::from_static("image/svg+xml"),
         )],
         LOGO,
+    )
+}
+
+async fn favicon() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    (
+        [(header::CONTENT_TYPE, header::HeaderValue::from_static("image/svg+xml"))],
+        FAVICON,
     )
 }
 
@@ -91,6 +99,7 @@ async fn main() {
         .route("/assets/styles.css", get(styles))
         .route("/assets/motion.js", get(motion))
         .route("/assets/lauwk-logo.svg", get(logo))
+        .route("/favicon.svg", get(favicon))
         .route("/assets/legal.css", get(legal_css))
         .route("/mentions-legales", get(legal_notices))
         .route("/confidentialite", get(privacy))
