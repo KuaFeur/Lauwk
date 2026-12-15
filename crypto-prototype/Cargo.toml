@@ -14,6 +14,7 @@ openmls_basic_credential = { version = "=0.7.0-rc.1", features = ["draft-ietf-ml
 openmls_libcrux_crypto = { version = "=0.5.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_traits = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
+wasm-bindgen = "0.2.100"
 zeroize = "1.8.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
