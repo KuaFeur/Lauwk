@@ -614,7 +614,10 @@ async fn create_upload(State(state):State<MessagingState>,headers:HeaderMap,Json
     sqlx::query("INSERT INTO attachments(id,conversation_id,sender_user_id,sender_device_id,size_bytes,chunk_size,chunk_count,expected_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
         .bind(id).bind(input.conversation_id).bind(user_id).bind(input.device_id).bind(input.size_bytes).bind(CHUNK_SIZE as i32).bind(count).bind(digest)
         .execute(&state.pool).await.map_err(|_|ApiError::internal())?;
-    fs::create_dir_all(state.attachment_dir(id)).await.map_err(|_|ApiError::internal())?;
+    if fs::create_dir_all(state.attachment_dir(id)).await.is_err() {
+        let _ = sqlx::query("DELETE FROM attachments WHERE id=$1").bind(id).execute(&state.pool).await;
+        return Err(ApiError::internal());
+    }
     Ok((StatusCode::CREATED,Json(UploadCreated{id,chunk_size:CHUNK_SIZE,chunk_count:count as usize,expires_in_seconds:86400})))
 }
 
@@ -709,7 +712,7 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
         let _=fs::remove_dir_all(state.attachment_dir(id)).await;
         return Err(ApiError::new(StatusCode::BAD_REQUEST,"La vérification d'intégrité du fichier a échoué."));
     }
-    sqlx::query("UPDATE attachments SET state='ready',completed_at=NOW(),expires_at=NOW()+INTERVAL '30 days' WHERE id=$1 AND sender_user_id=$2")
+    sqlx::query("UPDATE attachments SET state='ready',completed_at=NOW(),expires_at=NULL WHERE id=$1 AND sender_user_id=$2")
         .bind(id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     Ok(Json(AttachmentChunk{attachment_id:id,chunk_index:-1,byte_length:size as i32,sha256:hex(&actual)}))
 }
