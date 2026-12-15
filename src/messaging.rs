@@ -1,0 +1,613 @@
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post, put, patch, delete},
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, Row};
+use std::{
+    path::{Path as FsPath, PathBuf},
+    sync::Arc,
+};
+use tokio::{fs, io::AsyncReadExt};
+use uuid::Uuid;
+
+const MAX_ENVELOPE: usize = 1_048_576;
+const MAX_REACTION_ENVELOPE: usize = 4_096;
+const MAX_ATTACHMENT: i64 = 500 * 1024 * 1024;
+const CHUNK_SIZE: usize = 4 * 1024 * 1024;
+const MAX_GROUP_MEMBERS: usize = 100;
+const MESSAGE_PAGE_SIZE: i64 = 50;
+
+#[derive(Clone)]
+pub struct MessagingState {
+    pool: PgPool,
+    public_origin: Arc<str>,
+    storage_dir: Arc<PathBuf>,
+}
+
+impl MessagingState {
+    pub fn new(pool: PgPool, public_origin: String, storage_dir: PathBuf) -> Self {
+        Self {
+            pool,
+            public_origin: Arc::from(public_origin.trim_end_matches('/').to_owned()),
+            storage_dir: Arc::new(storage_dir),
+        }
+    }
+
+    fn attachment_dir(&self, id: Uuid) -> PathBuf {
+        self.storage_dir.join("attachments").join(id.to_string())
+    }
+
+    fn chunk_path(&self, id: Uuid, index: i32) -> PathBuf {
+        self.attachment_dir(id).join(format!("chunk-{index:03}"))
+    }
+}
+
+#[derive(Debug)]
+struct ApiError {
+    status: StatusCode,
+    message: &'static str,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, message: &'static str) -> Self {
+        Self { status, message }
+    }
+    fn internal() -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "Une erreur interne est survenue.")
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let mut response = (self.status, Json(serde_json::json!({"error": self.message}))).into_response();
+        response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectRequest { username: String }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupRequest { name_envelope: String, members: Vec<String>, device_id: Uuid }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewMessageRequest {
+    id: Uuid,
+    device_id: Uuid,
+    protocol_version: i16,
+    envelope: String,
+    reply_to_message_id: Option<Uuid>,
+    attachment_ids: Vec<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditMessageRequest { protocol_version: i16, envelope: String }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewReactionRequest {
+    id: Uuid,
+    device_id: Uuid,
+    envelope: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewUploadRequest {
+    conversation_id: Uuid,
+    device_id: Uuid,
+    size_bytes: i64,
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+struct MessageQuery { before: Option<Uuid> }
+
+#[derive(Serialize)]
+struct ConversationItem {
+    id: Uuid,
+    kind: String,
+    created_at: String,
+    updated_at: String,
+    members: Vec<MemberItem>,
+}
+
+#[derive(Serialize)]
+struct MemberItem {
+    user_id: Uuid,
+    username: String,
+    role: String,
+}
+
+#[derive(Serialize)]
+struct MessageItem {
+    id: Uuid,
+    sender_user_id: Uuid,
+    sender_device_id: Uuid,
+    protocol_version: i16,
+    envelope: String,
+    reply_to_message_id: Option<Uuid>,
+    attachment_ids: Vec<Uuid>,
+    created_at: String,
+    edited_at: Option<String>,
+    deleted: bool,
+}
+
+#[derive(Serialize)]
+struct ReactionItem {
+    id: Uuid,
+    actor_user_id: Uuid,
+    actor_device_id: Uuid,
+    envelope: String,
+    created_at: String,
+}
+
+#[derive(Serialize)]
+struct UploadCreated {
+    id: Uuid,
+    chunk_size: usize,
+    chunk_count: usize,
+    expires_in_seconds: u64,
+}
+
+#[derive(Serialize)]
+struct UploadStatus {
+    id: Uuid,
+    state: String,
+    uploaded_chunks: Vec<i32>,
+    chunk_count: i32,
+}
+
+#[derive(Serialize)]
+struct AttachmentChunk {
+    attachment_id: Uuid,
+    chunk_index: i32,
+    byte_length: i32,
+    sha256: String,
+}
+
+pub fn router(state: MessagingState) -> Router {
+    Router::new()
+        .route("/conversations", get(list_conversations))
+        .route("/conversations/direct", post(create_direct))
+        .route("/conversations/group", post(create_group))
+        .route("/conversations/:id/messages", get(list_messages).post(send_message))
+        .route("/messages/:id", patch(edit_message).delete(delete_message))
+        .route("/messages/:id/reactions", get(list_reactions).post(add_reaction))
+        .route("/reactions/:id", delete(remove_reaction))
+        .route("/attachments/uploads", post(create_upload))
+        .route("/attachments/uploads/:id", get(upload_status).post(finish_upload))
+        .route("/attachments/uploads/:id/chunks/:index", put(upload_chunk))
+        .route("/attachments/:id/chunks/:index", get(download_chunk))
+        .layer(axum::extract::DefaultBodyLimit::max(CHUNK_SIZE + 1024))
+        .with_state(state)
+}
+
+fn require_origin(state: &MessagingState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    if origin == Some(state.public_origin.as_ref()) {
+        Ok(())
+    } else {
+        Err(ApiError::new(StatusCode::FORBIDDEN, "Origine de la requête refusée."))
+    }
+}
+
+fn session_token(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        (name == "lauwk_session" && !value.is_empty() && value.len() <= 64).then_some(value)
+    })
+}
+
+async fn current_user(state: &MessagingState, headers: &HeaderMap) -> Result<Uuid, ApiError> {
+    let token = session_token(headers).ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
+    let token_hash = Sha256::digest(token.as_bytes()).to_vec();
+    sqlx::query_scalar(
+        "SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id          WHERE s.token_hash=$1 AND s.expires_at>NOW() AND u.disabled_at IS NULL"
+    )
+    .bind(token_hash)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Session invalide ou expirée."))
+}
+
+async fn require_member(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL)"
+    )
+    .bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if exists { Ok(()) } else { Err(ApiError::new(StatusCode::NOT_FOUND, "Conversation introuvable.")) }
+}
+
+async fn require_device(state: &MessagingState, user_id: Uuid, device_id: Uuid) -> Result<(), ApiError> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL)"
+    )
+    .bind(device_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if exists { Ok(()) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "Appareil invalide ou révoqué.")) }
+}
+
+async fn list_conversations(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<ConversationItem>>, ApiError> {
+    let user_id = current_user(&state, &headers).await?;
+    let rows = sqlx::query(
+        "SELECT c.id, c.kind, c.created_at::text AS created_at, c.updated_at::text AS updated_at          FROM conversations c JOIN conversation_members mine ON mine.conversation_id=c.id          WHERE mine.user_id=$1 AND mine.left_at IS NULL ORDER BY c.updated_at DESC LIMIT 200"
+    ).bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
+        let members = sqlx::query(
+            "SELECT u.id AS user_id,u.username,cm.role FROM conversation_members cm              JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at"
+        ).bind(id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+        let members = members.into_iter().map(|m| Ok(MemberItem {
+            user_id: m.try_get("user_id").map_err(|_| ApiError::internal())?,
+            username: m.try_get("username").map_err(|_| ApiError::internal())?,
+            role: m.try_get("role").map_err(|_| ApiError::internal())?,
+        })).collect::<Result<Vec<_>, ApiError>>()?;
+        items.push(ConversationItem {
+            id,
+            kind: row.try_get("kind").map_err(|_| ApiError::internal())?,
+            created_at: row.try_get("created_at").map_err(|_| ApiError::internal())?,
+            updated_at: row.try_get("updated_at").map_err(|_| ApiError::internal())?,
+            members,
+        });
+    }
+    Ok(Json(items))
+}
+
+async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<DirectRequest>) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let username = input.username.trim().to_ascii_lowercase();
+    if !(3..=24).contains(&username.len()) || !username.is_ascii() ||
+       !username.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-'|b'.')) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Pseudonyme invalide."));
+    }
+    let peer_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username=$1 AND disabled_at IS NULL")
+        .bind(username).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Utilisateur introuvable."))?;
+    if peer_id == user_id { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une conversation avec soi-même n'est pas possible.")); }
+    let (low, high) = if user_id < peer_id { (user_id, peer_id) } else { (peer_id, user_id) };
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    if let Some(id) = sqlx::query_scalar::<_, Uuid>("SELECT id FROM direct_conversation_pairs WHERE user_low=$1 AND user_high=$2")
+        .bind(low).bind(high).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())? {
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        return conversation_response(&state, id, StatusCode::OK).await;
+    }
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO conversations(id,kind,created_by) VALUES($1,'direct',$2)")
+        .bind(id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    for member in [user_id, peer_id] {
+        sqlx::query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,CASE WHEN $2=$3 THEN 'owner' ELSE 'member' END)")
+            .bind(id).bind(member).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    }
+    let inserted = sqlx::query("INSERT INTO direct_conversation_pairs(id,user_low,user_high) VALUES($1,$2,$3) ON CONFLICT(user_low,user_high) DO NOTHING")
+        .bind(id).bind(low).bind(high).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    if inserted.rows_affected() == 0 {
+        tx.rollback().await.map_err(|_| ApiError::internal())?;
+        let existing: Uuid = sqlx::query_scalar("SELECT id FROM direct_conversation_pairs WHERE user_low=$1 AND user_high=$2")
+            .bind(low).bind(high).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+        return conversation_response(&state, existing, StatusCode::OK).await;
+    }
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    conversation_response(&state, id, StatusCode::CREATED).await
+}
+
+async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<GroupRequest>) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    require_device(&state, user_id, input.device_id).await?;
+    let name = decode_envelope(&input.name_envelope, 4096)?;
+    if input.members.len() > MAX_GROUP_MEMBERS - 1 { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Un groupe ne peut pas dépasser 100 membres.")); }
+    let mut usernames = input.members.into_iter().map(|n| n.trim().to_ascii_lowercase()).collect::<Vec<_>>();
+    usernames.sort(); usernames.dedup();
+    let mut ids = Vec::with_capacity(usernames.len()+1); ids.push(user_id);
+    for username in usernames {
+        let id = sqlx::query_scalar::<_,Uuid>("SELECT id FROM users WHERE username=$1 AND disabled_at IS NULL")
+            .bind(username).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+            .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Un membre du groupe est introuvable."))?;
+        if id != user_id { ids.push(id); }
+    }
+    if ids.len() < 2 { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Ajoute au moins un autre membre.")); }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO conversations(id,kind,created_by) VALUES($1,'group',$2)")
+        .bind(id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    for member in ids {
+        sqlx::query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,CASE WHEN $2=$3 THEN 'owner' ELSE 'member' END)")
+            .bind(id).bind(member).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    }
+    // The encrypted group name is carried by the first protocol envelope, never stored as plaintext metadata.
+    let _ = name;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    conversation_response(&state, id, StatusCode::CREATED).await
+}
+
+async fn conversation_response(state: &MessagingState, id: Uuid, status: StatusCode) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
+    let row = sqlx::query("SELECT id,kind,created_at::text AS created_at,updated_at::text AS updated_at FROM conversations WHERE id=$1")
+        .bind(id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let rows = sqlx::query("SELECT u.id AS user_id,u.username,cm.role FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at")
+        .bind(id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let members = rows.into_iter().map(|m| Ok(MemberItem {
+        user_id:m.try_get("user_id").map_err(|_|ApiError::internal())?,
+        username:m.try_get("username").map_err(|_|ApiError::internal())?,
+        role:m.try_get("role").map_err(|_|ApiError::internal())?,
+    })).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok((status,Json(ConversationItem {
+        id:row.try_get("id").map_err(|_|ApiError::internal())?,
+        kind:row.try_get("kind").map_err(|_|ApiError::internal())?,
+        created_at:row.try_get("created_at").map_err(|_|ApiError::internal())?,
+        updated_at:row.try_get("updated_at").map_err(|_|ApiError::internal())?,
+        members,
+    })))
+}
+
+async fn list_messages(State(state): State<MessagingState>, Path(conversation_id): Path<Uuid>, Query(query): Query<MessageQuery>, headers: HeaderMap) -> Result<Json<Vec<MessageItem>>, ApiError> {
+    let user_id = current_user(&state,&headers).await?;
+    require_member(&state,user_id,conversation_id).await?;
+    let rows = sqlx::query(
+        "SELECT m.id,m.sender_user_id,m.sender_device_id,m.protocol_version,m.envelope,m.reply_to_message_id,         m.created_at::text AS created_at,m.edited_at::text AS edited_at,m.deleted_at IS NOT NULL AS deleted,         COALESCE(array_agg(ma.attachment_id) FILTER (WHERE ma.attachment_id IS NOT NULL),ARRAY[]::uuid[]) AS attachment_ids          FROM encrypted_messages m LEFT JOIN message_attachments ma ON ma.message_id=m.id          WHERE m.conversation_id=$1 AND ($2::uuid IS NULL OR (m.created_at,m.id)<(SELECT bm.created_at,bm.id FROM encrypted_messages bm WHERE bm.id=$2 AND bm.conversation_id=$1))          GROUP BY m.id ORDER BY m.created_at DESC,m.id DESC LIMIT $3"
+    ).bind(conversation_id).bind(query.before).bind(MESSAGE_PAGE_SIZE).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+    let mut messages=Vec::with_capacity(rows.len());
+    for row in rows {
+        let deleted:bool=row.try_get("deleted").map_err(|_|ApiError::internal())?;
+        let envelope:Vec<u8>=row.try_get("envelope").map_err(|_|ApiError::internal())?;
+        messages.push(MessageItem{
+            id:row.try_get("id").map_err(|_|ApiError::internal())?,
+            sender_user_id:row.try_get("sender_user_id").map_err(|_|ApiError::internal())?,
+            sender_device_id:row.try_get("sender_device_id").map_err(|_|ApiError::internal())?,
+            protocol_version:row.try_get("protocol_version").map_err(|_|ApiError::internal())?,
+            envelope:if deleted { String::new() } else { URL_SAFE_NO_PAD.encode(envelope) },
+            reply_to_message_id:row.try_get("reply_to_message_id").map_err(|_|ApiError::internal())?,
+            attachment_ids:row.try_get("attachment_ids").map_err(|_|ApiError::internal())?,
+            created_at:row.try_get("created_at").map_err(|_|ApiError::internal())?,
+            edited_at:row.try_get("edited_at").map_err(|_|ApiError::internal())?,
+            deleted,
+        });
+    }
+    messages.reverse();
+    Ok(Json(messages))
+}
+
+async fn send_message(State(state):State<MessagingState>,Path(conversation_id):Path<Uuid>,headers:HeaderMap,Json(input):Json<NewMessageRequest>)->Result<(StatusCode,Json<MessageItem>),ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    require_member(&state,user_id,conversation_id).await?;
+    require_device(&state,user_id,input.device_id).await?;
+    if input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
+    let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
+    if let Some(reply)=input.reply_to_message_id{
+        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages WHERE id=$1 AND conversation_id=$2 AND deleted_at IS NULL)")
+            .bind(reply).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+        if !valid{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Message de réponse introuvable."));}
+    }
+    if input.attachment_ids.len()>32{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Trop de pièces jointes pour un message."));}
+    let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
+    for attachment_id in &input.attachment_ids{
+        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attachments WHERE id=$1 AND conversation_id=$2 AND sender_user_id=$3 AND state='ready')")
+            .bind(attachment_id).bind(conversation_id).bind(user_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::internal())?;
+        if !valid{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Pièce jointe invalide ou non finalisée."));}
+    }
+    let inserted=sqlx::query("INSERT INTO encrypted_messages(id,conversation_id,sender_user_id,sender_device_id,client_message_id,protocol_version,envelope,reply_to_message_id) VALUES($1,$2,$3,$4,$1,$5,$6,$7) ON CONFLICT(sender_device_id,client_message_id) DO NOTHING")
+        .bind(input.id).bind(conversation_id).bind(user_id).bind(input.device_id).bind(input.protocol_version).bind(envelope.clone()).bind(input.reply_to_message_id)
+        .execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    if inserted.rows_affected()==0{return Err(ApiError::new(StatusCode::CONFLICT,"Ce message a déjà été envoyé."));}
+    for attachment_id in &input.attachment_ids{
+        sqlx::query("INSERT INTO message_attachments(message_id,attachment_id) VALUES($1,$2)")
+            .bind(input.id).bind(attachment_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    }
+    sqlx::query("UPDATE conversations SET updated_at=NOW() WHERE id=$1").bind(conversation_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    tx.commit().await.map_err(|_|ApiError::internal())?;
+    Ok((StatusCode::CREATED,Json(MessageItem{id:input.id,sender_user_id:user_id,sender_device_id:input.device_id,protocol_version:input.protocol_version,envelope:URL_SAFE_NO_PAD.encode(envelope),reply_to_message_id:input.reply_to_message_id,attachment_ids:input.attachment_ids,created_at:"".into(),edited_at:None,deleted:false})))
+}
+
+async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap,Json(input):Json<EditMessageRequest>)->Result<StatusCode,ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
+    if input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
+    let result=sqlx::query("UPDATE encrypted_messages SET envelope=$1,protocol_version=$2,edited_at=NOW() WHERE id=$3 AND sender_user_id=$4 AND deleted_at IS NULL")
+        .bind(envelope).bind(input.protocol_version).bind(message_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou modification non autorisée."));}
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_message(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    let result=sqlx::query("UPDATE encrypted_messages SET envelope=decode('00','hex'),deleted_at=NOW(),edited_at=NULL WHERE id=$1 AND sender_user_id=$2 AND deleted_at IS NULL")
+        .bind(message_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou suppression non autorisée."));}
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_reactions(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap)->Result<Json<Vec<ReactionItem>>,ApiError>{
+    let user_id=current_user(&state,&headers).await?;
+    let rows=sqlx::query("SELECT r.id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL WHERE r.message_id=$1 ORDER BY r.created_at")
+        .bind(message_id).bind(user_id).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+    let items=rows.into_iter().map(|r|Ok(ReactionItem{
+        id:r.try_get("id").map_err(|_|ApiError::internal())?,
+        actor_user_id:r.try_get("actor_user_id").map_err(|_|ApiError::internal())?,
+        actor_device_id:r.try_get("actor_device_id").map_err(|_|ApiError::internal())?,
+        envelope:URL_SAFE_NO_PAD.encode(r.try_get::<Vec<u8>,_>("envelope").map_err(|_|ApiError::internal())?),
+        created_at:r.try_get("created_at").map_err(|_|ApiError::internal())?,
+    })).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap,Json(input):Json<NewReactionRequest>)->Result<(StatusCode,Json<ReactionItem>),ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    require_device(&state,user_id,input.device_id).await?;
+    let envelope=decode_envelope(&input.envelope,MAX_REACTION_ENVELOPE)?;
+    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND cm.user_id=$2 AND cm.left_at IS NULL)")
+        .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if !valid{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable."));}
+    sqlx::query("INSERT INTO message_reactions(id,message_id,actor_user_id,actor_device_id,client_reaction_id,envelope) VALUES($1,$2,$3,$4,$1,$5)")
+        .bind(input.id).bind(message_id).bind(user_id).bind(input.device_id).bind(envelope.clone()).execute(&state.pool).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Réaction déjà envoyée.")}else{ApiError::internal()})?;
+    Ok((StatusCode::CREATED,Json(ReactionItem{id:input.id,actor_user_id:user_id,actor_device_id:input.device_id,envelope:URL_SAFE_NO_PAD.encode(envelope),created_at:String::new()})))
+}
+
+async fn remove_reaction(State(state):State<MessagingState>,Path(reaction_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    let result=sqlx::query("DELETE FROM message_reactions WHERE id=$1 AND actor_user_id=$2")
+        .bind(reaction_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Réaction introuvable."));}
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_upload(State(state):State<MessagingState>,headers:HeaderMap,Json(input):Json<NewUploadRequest>)->Result<(StatusCode,Json<UploadCreated>),ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    require_member(&state,user_id,input.conversation_id).await?;
+    require_device(&state,user_id,input.device_id).await?;
+    if !(1..=MAX_ATTACHMENT).contains(&input.size_bytes){return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Un fichier doit peser entre 1 octet et 500 Mo."));}
+    let digest=decode_sha256(&input.sha256)?;
+    let active:i64=sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE sender_user_id=$1 AND state='uploading' AND expires_at>NOW()")
+        .bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if active>=5{return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS,"Cinq transferts simultanés maximum."));}
+    let count=((input.size_bytes as usize + CHUNK_SIZE - 1)/CHUNK_SIZE) as i32;
+    let id=Uuid::new_v4();
+    sqlx::query("INSERT INTO attachments(id,conversation_id,sender_user_id,sender_device_id,size_bytes,chunk_size,chunk_count,expected_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(id).bind(input.conversation_id).bind(user_id).bind(input.device_id).bind(input.size_bytes).bind(CHUNK_SIZE as i32).bind(count).bind(digest)
+        .execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    fs::create_dir_all(state.attachment_dir(id)).await.map_err(|_|ApiError::internal())?;
+    Ok((StatusCode::CREATED,Json(UploadCreated{id,chunk_size:CHUNK_SIZE,chunk_count:count as usize,expires_in_seconds:86400})))
+}
+
+async fn upload_status(State(state):State<MessagingState>,Path(id):Path<Uuid>,headers:HeaderMap)->Result<Json<UploadStatus>,ApiError>{
+    let user_id=current_user(&state,&headers).await?;
+    let row=sqlx::query("SELECT state,chunk_count FROM attachments WHERE id=$1 AND sender_user_id=$2")
+        .bind(id).bind(user_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Transfert introuvable."))?;
+    let uploaded:Vec<i32>=sqlx::query_scalar("SELECT chunk_index FROM attachment_chunks WHERE attachment_id=$1 ORDER BY chunk_index")
+        .bind(id).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+    Ok(Json(UploadStatus{id,state:row.try_get("state").map_err(|_|ApiError::internal())?,uploaded_chunks:uploaded,chunk_count:row.try_get("chunk_count").map_err(|_|ApiError::internal())?}))
+}
+
+async fn upload_chunk(State(state):State<MessagingState>,Path((id,index)):Path<(Uuid,i32)>,headers:HeaderMap,body:Bytes)->Result<StatusCode,ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    if body.is_empty()||body.len()>CHUNK_SIZE{return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Bloc de transfert invalide."));}
+    let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
+    let row=sqlx::query("SELECT size_bytes,chunk_count,state,expires_at>NOW() AS alive FROM attachments WHERE id=$1 AND sender_user_id=$2 FOR UPDATE")
+        .bind(id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Transfert introuvable."))?;
+    let size:i64=row.try_get("size_bytes").map_err(|_|ApiError::internal())?;
+    let count:i32=row.try_get("chunk_count").map_err(|_|ApiError::internal())?;
+    let state_value:String=row.try_get("state").map_err(|_|ApiError::internal())?;
+    let alive:bool=row.try_get("alive").map_err(|_|ApiError::internal())?;
+    if state_value!="uploading"||!alive{return Err(ApiError::new(StatusCode::CONFLICT,"Transfert expiré ou déjà finalisé."));}
+    if index<0||index>=count{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Index de bloc invalide."));}
+    let expected=if index==count-1{(size-(index as i64*CHUNK_SIZE as i64)) as usize}else{CHUNK_SIZE};
+    if body.len()!=expected{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Taille de bloc incorrecte."));}
+    let digest=Sha256::digest(&body).to_vec();
+    if let Some(existing)=sqlx::query("SELECT sha256 FROM attachment_chunks WHERE attachment_id=$1 AND chunk_index=$2")
+        .bind(id).bind(index).fetch_optional(&mut *tx).await.map_err(|_|ApiError::internal())?{
+        let old:Vec<u8>=existing.try_get("sha256").map_err(|_|ApiError::internal())?;
+        if old==digest{tx.commit().await.map_err(|_|ApiError::internal())?;return Ok(StatusCode::NO_CONTENT);}
+        return Err(ApiError::new(StatusCode::CONFLICT,"Ce bloc existe déjà avec un contenu différent."));
+    }
+    let dir=state.attachment_dir(id);
+    fs::create_dir_all(&dir).await.map_err(|_|ApiError::internal())?;
+    let final_path=state.chunk_path(id,index);
+    let temp_path=dir.join(format!(".chunk-{index}-{}.tmp",Uuid::new_v4()));
+    fs::write(&temp_path,&body).await.map_err(|_|ApiError::internal())?;
+    if fs::rename(&temp_path,&final_path).await.is_err(){let _=fs::remove_file(&temp_path).await;return Err(ApiError::internal());}
+    let inserted=sqlx::query("INSERT INTO attachment_chunks(attachment_id,chunk_index,byte_length,sha256) VALUES($1,$2,$3,$4)")
+        .bind(id).bind(index).bind(body.len() as i32).bind(digest).execute(&mut *tx).await;
+    if inserted.is_err(){let _=fs::remove_file(&final_path).await;return Err(ApiError::internal());}
+    tx.commit().await.map_err(|_|ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,headers:HeaderMap)->Result<Json<AttachmentChunk>,ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
+    let row=sqlx::query("SELECT size_bytes,chunk_count,expected_sha256,state,expires_at>NOW() AS alive FROM attachments WHERE id=$1 AND sender_user_id=$2 FOR UPDATE")
+        .bind(id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Transfert introuvable."))?;
+    let size:i64=row.try_get("size_bytes").map_err(|_|ApiError::internal())?;
+    let count:i32=row.try_get("chunk_count").map_err(|_|ApiError::internal())?;
+    let expected:Vec<u8>=row.try_get("expected_sha256").map_err(|_|ApiError::internal())?;
+    let state_value:String=row.try_get("state").map_err(|_|ApiError::internal())?;
+    let alive:bool=row.try_get("alive").map_err(|_|ApiError::internal())?;
+    if state_value=="ready"{tx.commit().await.map_err(|_|ApiError::internal())?;return Err(ApiError::new(StatusCode::CONFLICT,"Transfert déjà finalisé."));}
+    if state_value!="uploading"||!alive{return Err(ApiError::new(StatusCode::CONFLICT,"Transfert expiré."));}
+    let chunks=sqlx::query("SELECT chunk_index,byte_length FROM attachment_chunks WHERE attachment_id=$1 ORDER BY chunk_index")
+        .bind(id).fetch_all(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    if chunks.len()!=count as usize{return Err(ApiError::new(StatusCode::CONFLICT,"Certains blocs sont manquants."));}
+    let mut total=0_i64;
+    for (expected_index,row) in chunks.iter().enumerate(){
+        let index:i32=row.try_get("chunk_index").map_err(|_|ApiError::internal())?;
+        if index!=expected_index as i32{return Err(ApiError::new(StatusCode::CONFLICT,"Certains blocs sont manquants."));}
+        total+=row.try_get::<i32,_>("byte_length").map_err(|_|ApiError::internal())? as i64;
+    }
+    if total!=size{return Err(ApiError::new(StatusCode::CONFLICT,"La taille du transfert ne correspond pas."));}
+    tx.commit().await.map_err(|_|ApiError::internal())?;
+    let mut hasher=Sha256::new();
+    for index in 0..count{
+        let mut file=fs::File::open(state.chunk_path(id,index)).await.map_err(|_|ApiError::internal())?;
+        let mut buffer=vec![0_u8;256*1024];
+        loop{let read=file.read(&mut buffer).await.map_err(|_|ApiError::internal())?;if read==0{break;}hasher.update(&buffer[..read]);}
+    }
+    let actual=hasher.finalize().to_vec();
+    if actual!=expected{
+        sqlx::query("UPDATE attachments SET state='deleted' WHERE id=$1").bind(id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+        let _=fs::remove_dir_all(state.attachment_dir(id)).await;
+        return Err(ApiError::new(StatusCode::BAD_REQUEST,"La vérification d'intégrité du fichier a échoué."));
+    }
+    sqlx::query("UPDATE attachments SET state='ready',completed_at=NOW(),expires_at=NOW()+INTERVAL '30 days' WHERE id=$1 AND sender_user_id=$2")
+        .bind(id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    Ok(Json(AttachmentChunk{attachment_id:id,chunk_index:-1,byte_length:size as i32,sha256:hex(&actual)}))
+}
+
+async fn download_chunk(State(state):State<MessagingState>,Path((id,index)):Path<(Uuid,i32)>,headers:HeaderMap)->Result<Response,ApiError>{
+    let user_id=current_user(&state,&headers).await?;
+    let row=sqlx::query("SELECT a.chunk_count,a.conversation_id,c.byte_length,c.sha256 FROM attachments a JOIN conversation_members cm ON cm.conversation_id=a.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL JOIN attachment_chunks c ON c.attachment_id=a.id AND c.chunk_index=$3 WHERE a.id=$1 AND a.state='ready'")
+        .bind(id).bind(user_id).bind(index).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Fichier introuvable."))?;
+    let count:i32=row.try_get("chunk_count").map_err(|_|ApiError::internal())?;
+    if index<0||index>=count{return Err(ApiError::new(StatusCode::NOT_FOUND,"Bloc introuvable."));}
+    let bytes=fs::read(state.chunk_path(id,index)).await.map_err(|_|ApiError::internal())?;
+    let expected_len:i32=row.try_get("byte_length").map_err(|_|ApiError::internal())?;
+    if bytes.len()!=expected_len as usize{return Err(ApiError::internal());}
+    let digest:Vec<u8>=row.try_get("sha256").map_err(|_|ApiError::internal())?;
+    if Sha256::digest(&bytes).as_slice()!=digest.as_slice(){return Err(ApiError::internal());}
+    let mut response=Response::new(axum::body::Body::from(bytes));
+    *response.status_mut()=StatusCode::OK;
+    response.headers_mut().insert(header::CONTENT_TYPE,HeaderValue::from_static("application/octet-stream"));
+    response.headers_mut().insert(header::CACHE_CONTROL,HeaderValue::from_static("private, no-store"));
+    response.headers_mut().insert(header::CONTENT_LENGTH,HeaderValue::from_str(&expected_len.to_string()).map_err(|_|ApiError::internal())?);
+    Ok(response)
+}
+
+fn decode_envelope(encoded:&str,max:usize)->Result<Vec<u8>,ApiError>{
+    if encoded.len()>max.saturating_mul(2){return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Enveloppe trop volumineuse."));}
+    let bytes=URL_SAFE_NO_PAD.decode(encoded).map_err(|_|ApiError::new(StatusCode::BAD_REQUEST,"Enveloppe chiffrée invalide."))?;
+    if bytes.is_empty()||bytes.len()>max{return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Enveloppe chiffrée invalide ou trop volumineuse."));}
+    Ok(bytes)
+}
+
+fn decode_sha256(encoded:&str)->Result<Vec<u8>,ApiError>{
+    if encoded.len()!=64||!encoded.bytes().all(|b|b.is_ascii_hexdigit()){return Err(ApiError::new(StatusCode::BAD_REQUEST,"Empreinte SHA-256 invalide."));}
+    let mut out=Vec::with_capacity(32);
+    for pair in encoded.as_bytes().chunks_exact(2){let text=std::str::from_utf8(pair).map_err(|_|ApiError::new(StatusCode::BAD_REQUEST,"Empreinte invalide."))?;out.push(u8::from_str_radix(text,16).map_err(|_|ApiError::new(StatusCode::BAD_REQUEST,"Empreinte invalide."))?);}
+    Ok(out)
+}
+
+fn hex(bytes:&[u8])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
