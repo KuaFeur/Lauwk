@@ -197,14 +197,13 @@ async fn register(
     let token_hash = hash_session_token(&token);
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
 
-    let insert_user = sqlx::query(
-        "INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)",
-    )
-    .bind(user_id)
-    .bind(&username)
-    .bind(&password_hash)
-    .execute(&mut *tx)
-    .await;
+    let insert_user =
+        sqlx::query("INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)")
+            .bind(user_id)
+            .bind(&username)
+            .bind(&password_hash)
+            .execute(&mut *tx)
+            .await;
 
     match insert_user {
         Ok(_) => {}
