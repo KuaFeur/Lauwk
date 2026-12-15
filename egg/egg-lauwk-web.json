@@ -32,7 +32,7 @@
       "name": "HTTP Port",
       "description": "Port listened to by the Lauwk web process. Match this to the server's primary allocation.",
       "env_variable": "PORT",
-      "default_value": "8080",
+      "default_value": "1984",
       "user_viewable": true,
       "user_editable": false,
       "rules": "required|integer|between:1024,65535",
