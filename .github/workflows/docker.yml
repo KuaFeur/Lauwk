@@ -86,6 +86,7 @@ jobs:
           docker exec lauwk-smoke redis-cli -h 127.0.0.1 ping | grep -q PONG
           docker exec lauwk-smoke pg_isready -h 127.0.0.1 -p 5432
           docker exec lauwk-smoke bash -lc 'PGPASSWORD="$(cat /home/container/.lauwk/.postgres_password)" psql -h 127.0.0.1 -p 5432 -U lauwk -d lauwk -tAc "SELECT 1"' | grep -q 1
+          docker exec lauwk-smoke bash -lc 'PGPASSWORD="$(cat /home/container/.lauwk/.postgres_password)" psql -h 127.0.0.1 -p 5432 -U lauwk -d lauwk -tAc "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"' | grep -q f
       - name: Remove smoke-test container
         if: always()
         run: docker rm -f lauwk-smoke || true
