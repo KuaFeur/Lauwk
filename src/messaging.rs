@@ -642,7 +642,7 @@ async fn list_reactions(State(state):State<MessagingState>,Path(message_id):Path
 async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap,Json(input):Json<NewReactionRequest>)->Result<(StatusCode,Json<ReactionItem>),ApiError>{
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
-    require_device(&state,user_id,input.device_id).await?;
+    require_device(&state,user_id,input.device_id,&headers).await?;
     let envelope=decode_envelope(&input.envelope,MAX_REACTION_ENVELOPE)?;
     let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND cm.user_id=$2 AND cm.left_at IS NULL)")
         .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
@@ -665,7 +665,7 @@ async fn create_upload(State(state):State<MessagingState>,headers:HeaderMap,Json
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     require_member(&state,user_id,input.conversation_id).await?;
-    require_device(&state,user_id,input.device_id).await?;
+    require_device(&state,user_id,input.device_id,&headers).await?;
     if !(1..=MAX_ATTACHMENT).contains(&input.size_bytes){return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Un fichier doit peser entre 1 octet et 500 Mo."));}
     let digest=decode_sha256(&input.sha256)?;
     let expired: Vec<Uuid> = sqlx::query_scalar(
