@@ -6,33 +6,48 @@
 
 **Website:** [https://lauwk.voxy-bot.xyz](https://lauwk.voxy-bot.xyz)
 
-- **/** — public landing page presenting Lauwk.
-- **/app** — private messaging web application.
+- **/** — public landing page.
+- **/app** — application entry point; currently an explicit development placeholder.
 
-Lauwk is an independent, privacy-focused messaging project built around private one-to-one conversations and private groups. Its goals are end-to-end encryption by default, strong account and device security, minimal data collection, and no advertising or tracking.
+Lauwk is an open-source, privacy-focused messaging project for private one-to-one conversations and invitation-only groups. It is not a public social network: there are no public feeds, channels or content discovery.
 
-**Project status:** early design and security-foundation stage. The project is committed to a Rust codebase for both the web client and future applications. Initial development will focus exclusively on the web version; native/desktop applications will follow once the web version is stable. The Rust web framework and cryptographic protocol have not yet been selected. Security properties described here are requirements, not claims of implemented functionality.
+## Project status
 
-## Project principles
+The public landing page and legal-information pages are served by a Rust/Axum application. The messaging product is not yet available. The project is developed web-first; native and desktop clients are planned after the web application is stable.
 
-- Private conversations and private groups only — no public channels, feeds or public content discovery.
-- End-to-end encryption as a baseline requirement for messages, attachments and calls.
-- Security-first engineering: threat modelling, strict authorization, abuse controls and independent review.
-- Data minimisation, transparent retention and no advertising or tracking.
-- **Rust throughout:** web first; additional applications after web stability.
+The project aims for end-to-end encryption by default, strong account and device security, data minimisation, and no advertising or behavioural tracking. These are engineering goals, not claims that those protections are already implemented.
 
-## Web routes
+## Principles
 
-The public website and the authenticated product are separate surfaces on the same origin. The root path (/) is the public landing page; /app is the entry point to the messaging application. Authentication, session handling and access control must be enforced by the application/API and must never rely on the route being hidden.
+- Private conversations and private groups only.
+- No public channels, feeds or public content discovery.
+- Security-first engineering: threat modelling, authorization, abuse controls and independent review.
+- Data minimisation and transparent retention.
+- No advertising or behavioural tracking.
+- Rust for the server and future application components.
 
-## Development strategy
+## Routes
 
-1. Build and secure the Rust web application first, mounted at /app.
-2. Build the public landing page at / without exposing private application data.
-3. Stabilise the web experience, API, security controls and user experience.
-4. Reuse the Rust core and shared protocol implementation when developing additional applications.
+| Route | Purpose | Status |
+| --- | --- | --- |
+| `/` | Public landing page | Available |
+| `/app` | Messaging application entry point | Placeholder |
+| `/mentions-legales` | Legal notice | Provisional; publisher details must be completed |
+| `/confidentialite` | Privacy information | Provisional; must be finalized before accounts or messaging |
+| `/conditions` | Terms | Provisional; must be finalized before service launch |
+| `/healthz` | Container health check | Available |
 
-The exact Rust web framework and client architecture will be selected through a documented architecture decision, considering browser support, WebAssembly constraints, cryptographic library compatibility and maintainability.
+The `/app` route is not an authentication boundary. When the application is implemented, every API, session, WebSocket and private resource must enforce authentication and conversation-level authorization independently.
+
+## Development
+
+Requirements: Rust stable with edition 2024 support.
+
+```sh
+cargo run
+```
+
+The server listens on `0.0.0.0:6410` by default. Override the port with `PORT`.
 
 ## Documentation
 
@@ -40,11 +55,15 @@ The exact Rust web framework and client architecture will be selected through a 
 - [Threat model](docs/THREAT_MODEL.md)
 - [Cryptography requirements](docs/CRYPTOGRAPHY.md)
 - [Privacy design](docs/PRIVACY.md)
-- [Brand assets and app icon guidelines](docs/BRAND.md)
+- [Brand assets](docs/BRAND.md)
 - [Security policy](SECURITY.md)
-- [Development roadmap](docs/ROADMAP.md)
+- [Roadmap](docs/ROADMAP.md)
 - [Contributing](CONTRIBUTING.md)
 
-## Important
+## License
 
-Lauwk is not yet a production messaging service. It must not be described as audited, post-quantum secure or end-to-end encrypted until those properties are implemented, tested and independently reviewed.
+Lauwk is distributed under the MIT License. See [LICENSE](LICENSE).
+
+## Security status
+
+Lauwk is not a production messaging service. No end-to-end encryption, post-quantum security or independent security audit is claimed until the relevant functionality has been implemented, tested and reviewed.
