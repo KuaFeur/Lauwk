@@ -59,7 +59,7 @@ impl std::error::Error for SnapshotError {}
 
 /// Serialize the current MLS store and encrypt it with a password-derived key.
 ///
-/// Parameters are Argon2id v=19, m=19 MiB, t=2, p=1. The returned bytes are
+/// Parameters are Argon2id v=19, m=64 MiB, t=3, p=1. A separate local unlock passphrase of at least 16 bytes is required; do not silently reuse the account password. The returned bytes are
 /// suitable for persistence in IndexedDB; they contain no plaintext MLS state.
 pub fn export_encrypted_snapshot(
     provider: &Provider,
