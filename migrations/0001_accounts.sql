@@ -1,15 +1,13 @@
 CREATE TABLE users (
     id UUID PRIMARY KEY,
-    email VARCHAR(254) NOT NULL,
-    display_name VARCHAR(40) NOT NULL,
+    username VARCHAR(24) NOT NULL,
     password_hash TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     disabled_at TIMESTAMPTZ NULL,
-    CONSTRAINT users_email_length CHECK (char_length(email) BETWEEN 3 AND 254),
-    CONSTRAINT users_display_name_length CHECK (char_length(display_name) BETWEEN 2 AND 40)
+    CONSTRAINT users_username_length CHECK (char_length(username) BETWEEN 3 AND 24)
 );
 
-CREATE UNIQUE INDEX users_email_lower_unique ON users (LOWER(email));
+CREATE UNIQUE INDEX users_username_lower_unique ON users (LOWER(username));
 
 CREATE TABLE sessions (
     id UUID PRIMARY KEY,
