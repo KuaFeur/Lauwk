@@ -41,11 +41,11 @@ All routes are same-origin and require the existing `lauwk_session` cookie. Stat
 ### Devices
 
 - `GET /api/devices` — list the authenticated user's active devices and public bundles.
-- `POST /api/devices` — register a device and publish its bounded public bundle.
-- `DELETE /api/devices/{device_id}` — revoke one of the authenticated user's devices.
+- `POST /api/devices` — register a device and publish its bounded public bundle. This binds the current unbound session to that device.
+- `DELETE /api/devices/{device_id}` — revoke one of the authenticated user's devices and immediately expire all sessions bound to it.
 - `GET /api/users/{username}/devices` — retrieve another user's active public device bundles.
 
-Device registration is currently session-authorized. A secure authenticated QR pairing flow, key transparency, signed bundle rotation and independent verification are still missing.
+Messaging API sessions must be bound to an active device. A newly authenticated session is initially unbound and cannot read or mutate messaging resources until it registers a device. Each session is bound to one device; revoking that device expires its sessions. A secure QR-based pairing flow, key transparency, signed bundle rotation and independent verification are still missing.
 
 ### Conversations
 
