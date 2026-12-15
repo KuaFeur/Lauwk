@@ -22,6 +22,7 @@ const NONCE_LEN: usize = 24;
 const KEY_LEN: usize = 32;
 const HEADER_LEN: usize = 4 + 1 + SALT_LEN + NONCE_LEN;
 const MAX_PASSPHRASE_BYTES: usize = 1024;
+const MAX_CONTEXT_BYTES: usize = 256;
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1_000_000;
 const AAD: &[u8] = b"Lauwk MLS local state snapshot v1";
@@ -31,6 +32,7 @@ pub enum SnapshotError {
     InvalidFormat,
     TooLarge,
     InvalidPassphrase,
+    InvalidContext,
     KeyDerivation,
     Authentication,
     Serialization,
@@ -43,6 +45,7 @@ impl std::fmt::Display for SnapshotError {
             Self::InvalidFormat => "invalid Lauwk state snapshot format",
             Self::TooLarge => "Lauwk state snapshot exceeds the size limit",
             Self::InvalidPassphrase => "invalid local state passphrase",
+            Self::InvalidContext => "invalid account/device snapshot context",
             Self::KeyDerivation => "could not derive local state encryption key",
             Self::Authentication => "snapshot authentication failed",
             Self::Serialization => "could not serialize local MLS state",
@@ -60,8 +63,10 @@ impl std::error::Error for SnapshotError {}
 pub fn export_encrypted_snapshot(
     provider: &Provider,
     passphrase: &str,
+    context: &[u8],
 ) -> Result<Vec<u8>, SnapshotError> {
     validate_passphrase(passphrase)?;
+    validate_context(context)?;
     let values = provider
         .storage()
         .values
@@ -83,7 +88,7 @@ pub fn export_encrypted_snapshot(
             XNonce::from_slice(&nonce),
             Payload {
                 msg: &plaintext,
-                aad: AAD,
+                aad: &associated_data(context),
             },
         )
         .map_err(|_| SnapshotError::Authentication)?;
@@ -111,9 +116,11 @@ pub fn export_encrypted_snapshot(
 pub fn restore_encrypted_snapshot(
     provider: &Provider,
     passphrase: &str,
+    context: &[u8],
     snapshot: &[u8],
 ) -> Result<(), SnapshotError> {
     validate_passphrase(passphrase)?;
+    validate_context(context)?;
     if snapshot.len() < HEADER_LEN + 16 || snapshot.len() > MAX_SNAPSHOT_BYTES {
         return Err(SnapshotError::InvalidFormat);
     }
@@ -134,7 +141,7 @@ pub fn restore_encrypted_snapshot(
                 XNonce::from_slice(nonce),
                 Payload {
                     msg: ciphertext,
-                    aad: AAD,
+                    aad: &associated_data(context),
                 },
             )
             .map_err(|_| SnapshotError::Authentication)?,
@@ -155,6 +162,21 @@ fn validate_passphrase(passphrase: &str) -> Result<(), SnapshotError> {
         return Err(SnapshotError::InvalidPassphrase);
     }
     Ok(())
+}
+
+fn validate_context(context: &[u8]) -> Result<(), SnapshotError> {
+    if context.is_empty() || context.len() > MAX_CONTEXT_BYTES {
+        return Err(SnapshotError::InvalidContext);
+    }
+    Ok(())
+}
+
+fn associated_data(context: &[u8]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(AAD.len() + 4 + context.len());
+    aad.extend_from_slice(AAD);
+    aad.extend_from_slice(&(context.len() as u32).to_be_bytes());
+    aad.extend_from_slice(context);
+    aad
 }
 
 fn derive_key(passphrase: &str, salt: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, SnapshotError> {
@@ -256,14 +278,14 @@ mod tests {
             .insert(b"test-private-key".to_vec(), b"secret-value".to_vec());
 
         let snapshot =
-            export_encrypted_snapshot(&original, "local-unlock-passphrase").expect("export state");
+            export_encrypted_snapshot(&original, "local-unlock-passphrase", b"account-uuid/device-uuid").expect("export state");
         assert_eq!(&snapshot[..4], MAGIC);
         assert!(!snapshot
             .windows(b"secret-value".len())
             .any(|window| window == b"secret-value"));
 
         let restored = Provider::new().expect("create restored provider");
-        restore_encrypted_snapshot(&restored, "local-unlock-passphrase", &snapshot)
+        restore_encrypted_snapshot(&restored, "local-unlock-passphrase", b"account-uuid/device-uuid", &snapshot)
             .expect("restore state");
         assert_eq!(
             restored
@@ -278,7 +300,17 @@ mod tests {
 
         let wrong_password_provider = Provider::new().expect("create wrong-password provider");
         assert_eq!(
-            restore_encrypted_snapshot(&wrong_password_provider, "incorrect", &snapshot),
+            restore_encrypted_snapshot(&wrong_password_provider, "incorrect", b"account-uuid/device-uuid", &snapshot),
+            Err(SnapshotError::Authentication)
+        );
+        let wrong_context_provider = Provider::new().expect("create wrong-context provider");
+        assert_eq!(
+            restore_encrypted_snapshot(
+                &wrong_context_provider,
+                "local-unlock-passphrase",
+                b"another-account/another-device",
+                &snapshot
+            ),
             Err(SnapshotError::Authentication)
         );
     }
@@ -286,7 +318,7 @@ mod tests {
     #[test]
     fn encrypted_snapshot_rejects_tampering_and_bad_headers() {
         let provider = Provider::new().expect("create provider");
-        let snapshot = export_encrypted_snapshot(&provider, "local-unlock-passphrase")
+        let snapshot = export_encrypted_snapshot(&provider, "local-unlock-passphrase", b"account-uuid/device-uuid")
             .expect("export empty state");
         let restored = Provider::new().expect("create restored provider");
 
@@ -294,12 +326,12 @@ mod tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 0x80;
         assert_eq!(
-            restore_encrypted_snapshot(&restored, "local-unlock-passphrase", &tampered),
+            restore_encrypted_snapshot(&restored, "local-unlock-passphrase", b"account-uuid/device-uuid", &tampered),
             Err(SnapshotError::Authentication)
         );
 
         assert_eq!(
-            restore_encrypted_snapshot(&restored, "local-unlock-passphrase", b"bad"),
+            restore_encrypted_snapshot(&restored, "local-unlock-passphrase", b"account-uuid/device-uuid", b"bad"),
             Err(SnapshotError::InvalidFormat)
         );
     }
