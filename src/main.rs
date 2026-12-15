@@ -13,7 +13,7 @@ async fn styles() -> ([(header::HeaderName, header::HeaderValue); 1], &'static s
 async fn logo() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
     ([(header::CONTENT_TYPE, header::HeaderValue::from_static("image/svg+xml"))], LOGO)
 }
-async fn health() -> (StatusCode, &'static str) { (StatusCode::OK, "ok\\n") }
+async fn health() -> (StatusCode, &'static str) { (StatusCode::OK, "ok\n") }
 
 #[tokio::main]
 async fn main() {
