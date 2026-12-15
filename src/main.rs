@@ -53,11 +53,26 @@ async fn logo() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str
 }
 
 async fn legal_css() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, header::HeaderValue::from_static("text/css; charset=utf-8"))], LEGAL_CSS)
+    (
+        [(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("text/css; charset=utf-8"),
+        )],
+        LEGAL_CSS,
+    )
 }
-async fn legal_notices() -> Html<&'static str> { Html(LEGAL_NOTICES) }
-async fn privacy() -> Html<&'static str> { Html(PRIVACY) }
-async fn terms() -> Html<&'static str> { Html(TERMS) }
+
+async fn legal_notices() -> Html<&'static str> {
+    Html(LEGAL_NOTICES)
+}
+
+async fn privacy() -> Html<&'static str> {
+    Html(PRIVACY)
+}
+
+async fn terms() -> Html<&'static str> {
+    Html(TERMS)
+}
 
 async fn health() -> (StatusCode, &'static str) {
     (StatusCode::OK, "ok\n")
