@@ -35,7 +35,7 @@ The current single-container Pelican image runs three separate processes:
 - PostgreSQL 19 bound to `127.0.0.1:5432`.
 - Redis 8.12.2 bound to `127.0.0.1:6379`.
 
-Only the web port is exposed. Database processes run as dedicated unprivileged system users. PostgreSQL and Redis data are stored under `DATA_DIR` (default `/home/container/.lauwk`), which must reside on persistent storage. The entrypoint initializes the stores and supervises process lifecycles.
+Only the web port is exposed. The bundled processes run as the unprivileged Pelican container user; PostgreSQL and Redis bind only to loopback. PostgreSQL and Redis data are stored under `DATA_DIR` (default `/home/container/.lauwk`), which must reside on persistent storage. The entrypoint initializes the stores and supervises process lifecycles.
 
 This bundled topology is a convenience for the initial single-container deployment, not a requirement for the logical architecture. A larger production deployment may split PostgreSQL and Redis into separately managed services with independent resource limits, backup policies, upgrades and network controls. The account API uses PostgreSQL for accounts, sessions and rate-limit buckets. Redis remains unused by the application.
 
