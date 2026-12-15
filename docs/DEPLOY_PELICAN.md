@@ -22,7 +22,7 @@ PostgreSQL listens on `127.0.0.1:5432` and Redis on `127.0.0.1:6379` inside the 
 - `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`
 - `REDIS_HOST`, `REDIS_DB`
 
-These variables prepare the runtime for future application development; the current landing page does not yet use the databases.
+The authentication API uses DATABASE_URL for account, session and rate-limit storage. Redis is currently bundled but unused by the application.
 
 ## Persistent data
 
@@ -53,9 +53,18 @@ Do not allocate or expose PostgreSQL or Redis ports publicly.
 ## Routes
 
 - `/` — public landing page.
-- `/app` — application entrypoint placeholder until messaging features are implemented.
+- `/app` — account registration and login; private messaging is still under development.
+- `/api/auth/register`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me` — account/session API.
 - `/healthz` — health endpoint; the Docker health check also verifies PostgreSQL and Redis.
 
 ## Operational note
 
 Bundling multiple processes in one container is a deliberate convenience for this single-container Pelican deployment. For a larger production deployment, PostgreSQL and Redis should be split into independently managed services with separate resource limits, backups, upgrades and network policies.
+
+
+## Authentication environment
+
+- PUBLIC_ORIGIN — exact public origin used for same-origin checks (default https://lauwk.voxy-bot.xyz). Set this to the actual HTTPS origin if the domain changes.
+- COOKIE_SECURE — defaults to true; keep enabled behind HTTPS. Only disable for local HTTP development.
+- Session cookies are HttpOnly, SameSite=Lax and have a 30-day absolute expiry. Do not terminate TLS on an untrusted network or expose the service over plain HTTP.
+- The first account milestone does not yet include email verification, password recovery or MFA. Do not treat account registration as a production-ready public launch until these flows and operational controls are completed.
