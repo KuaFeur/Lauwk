@@ -6,6 +6,7 @@ This roadmap tracks the five foundation priorities and the staged Rust delivery 
 
 - [x] Commit to Rust for the web application and future applications.
 - [x] Make the web version the sole initial development target.
+- [x] Define `/` as the public landing page and `/app` as the messaging application entry point.
 - [ ] Select and document the Rust web framework, server runtime and WASM boundary.
 - [ ] Define measurable web stability and security gates.
 - [ ] Start additional applications only after the web version meets those gates.
@@ -50,6 +51,8 @@ This roadmap tracks the five foundation priorities and the staged Rust delivery 
 ## 5. Implementation gates
 
 - [ ] Establish Rust workspace and web application skeleton.
+- [ ] Implement the public landing page at `/` and the messaging application at `/app`.
+- [ ] Verify that route separation does not bypass API, session or resource authorization.
 - [ ] Build authentication, authorisation and device foundations.
 - [ ] Implement rate limits, payload limits and explicit HTTP 429 behaviour.
 - [ ] Add automated security, fuzz, abuse and isolation tests.
