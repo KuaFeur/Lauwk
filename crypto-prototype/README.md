@@ -11,7 +11,7 @@ The CI test targets `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87` using OpenMLS 0
 The crate exposes `export_encrypted_snapshot` and `restore_encrypted_snapshot` for the OpenMLS in-memory storage provider. A snapshot:
 
 - Serializes the provider's private MLS state and key material.
-- Derives a 256-bit local encryption key with Argon2id v=19, 19 MiB memory, two iterations and one lane.
+- Derives a 256-bit local encryption key from a separate local unlock passphrase (minimum 16 bytes) with Argon2id v=19, 64 MiB memory, three iterations and one lane. Do not silently reuse the account login password.
 - Encrypts the snapshot with XChaCha20-Poly1305.
 - Authenticates a caller-supplied account/device context as associated data, preventing a snapshot from being silently moved to another device/account context.
 - Rejects a wrong passphrase, wrong context, malformed header and tampering.
