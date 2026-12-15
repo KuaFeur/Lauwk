@@ -7,7 +7,7 @@
   "exported_at": "2026-12-15T00:00:00+0000",
   "name": "Lauwk",
   "author": "KuaFeur",
-  "description": "Lauwk Rust web service with private application entrypoint, embedded PostgreSQL 19 and Redis 8. Database services remain bound to localhost.",
+  "description": "Lauwk Rust web service with account registration and login, embedded PostgreSQL 19 and Redis 8.12.2. Database services remain bound to localhost.",
   "features": [],
   "docker_images": {
     "Lauwk latest": "ghcr.io/kuafeur/lauwk:latest"
@@ -86,6 +86,26 @@
       "user_viewable": true,
       "user_editable": false,
       "rules": "required|string|max:255",
+      "field_type": "text"
+    },
+    {
+      "name": "Public application origin",
+      "description": "Exact public HTTPS origin used to validate browser requests. Update this if the Lauwk domain changes; do not include a path or trailing slash.",
+      "env_variable": "PUBLIC_ORIGIN",
+      "default_value": "https://lauwk.voxy-bot.xyz",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:255",
+      "field_type": "text"
+    },
+    {
+      "name": "Secure authentication cookies",
+      "description": "Keep true on public HTTPS deployments. Disable only for local HTTP development.",
+      "env_variable": "COOKIE_SECURE",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|boolean",
       "field_type": "text"
     }
   ]
