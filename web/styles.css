@@ -101,3 +101,26 @@ a{color:inherit}
 .footer-legal a{font:9px var(--mono);letter-spacing:.3px;color:#a8b8ac;text-decoration:none;transition:color .2s}
 .footer-legal a:hover{color:var(--orange)}
 @media(max-width:640px){.footer-legal{order:3;width:100%;flex-wrap:wrap;gap:16px}.footer-legal a{font-size:8px}.site-footer>span{margin-left:auto}}
+
+
+.opensource{background:var(--forest);color:var(--white);padding:30px 9vw 25px}
+.opensource-top,.opensource-foot{display:flex;justify-content:space-between;align-items:center;font:9px var(--mono);letter-spacing:1px;color:#91a69a}
+.opensource-top{padding-bottom:22px;border-bottom:1px solid #ffffff24}
+.opensource-content{display:grid;grid-template-columns:1fr 310px;align-items:center;gap:8vw;padding:85px 0 78px}
+.opensource-copy{max-width:760px}
+.opensource-copy .eyebrow{color:#93aa9c}
+.opensource h2{font-size:clamp(54px,7vw,94px);line-height:.98;letter-spacing:-.09em;margin:32px 0}
+.opensource h2 em{font-style:normal;color:var(--sage)}
+.opensource-copy>p:not(.eyebrow){max-width:620px;font-size:13px;line-height:1.95;color:#b5c5b9;margin:0}
+.opensource-actions{display:flex;gap:28px;flex-wrap:wrap;margin-top:35px}
+.opensource-actions a{display:inline-flex;align-items:center;gap:16px;padding-bottom:9px;border-bottom:1px solid #81988a;color:var(--white);font-size:10px;font-weight:700;text-decoration:none}
+.opensource-actions .material-symbols-rounded{font-size:16px;color:var(--orange);transition:transform .2s}
+.opensource-actions a:hover .material-symbols-rounded{transform:translate(3px,-3px)}
+.opensource-stamp{aspect-ratio:1;border:1px solid #8da39766;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;position:relative;color:#a9b9aa;font:8px var(--mono);letter-spacing:1.2px;text-align:center}
+.opensource-stamp:before{content:"";position:absolute;inset:13px;border:1px dashed #8da39755;border-radius:50%}
+.opensource-stamp strong{font:800 88px var(--sans);letter-spacing:-9px;color:var(--white);line-height:1}
+.stamp-rule{width:42px;height:2px;background:var(--orange)}
+.stamp-bottom{position:absolute;bottom:15%;font-size:7px;color:#718b7c}
+.opensource-foot{border-top:1px solid #ffffff24;padding-top:20px;font-size:8px}
+@media(max-width:760px){.opensource{padding:25px 20px}.opensource-content{grid-template-columns:1fr;gap:45px;padding:65px 0}.opensource h2{font-size:clamp(53px,12vw,76px)}.opensource-copy>p:not(.eyebrow){font-size:12px}.opensource-stamp{width:min(72vw,280px);justify-self:center}.opensource-foot{font-size:7px;gap:15px;line-height:1.6}}
+@media(max-width:640px){.site-header nav{gap:14px}.site-header nav a:nth-child(2){display:none}}
