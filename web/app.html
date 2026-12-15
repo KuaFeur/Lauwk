@@ -44,8 +44,8 @@
             <h2>Bon retour.</h2>
             <p>Accédez à votre compte Lauwk.</p>
           </div>
-          <label for="login-email">Adresse e-mail</label>
-          <input id="login-email" name="email" type="email" autocomplete="username" maxlength="254" required placeholder="vous@exemple.fr">
+          <label for="login-email">Pseudonyme</label>
+          <input id="login-username" name="username" type="text" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,22}[A-Za-z0-9]" required placeholder="Votre pseudonyme">
           <label for="login-password">Mot de passe</label>
           <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required placeholder="Votre mot de passe">
           <button class="submit" type="submit">Se connecter <span aria-hidden="true">→</span></button>
@@ -56,10 +56,9 @@
             <h2>Créer votre compte.</h2>
             <p>Quelques informations suffisent pour commencer.</p>
           </div>
-          <label for="register-name">Nom affiché</label>
-          <input id="register-name" name="display_name" type="text" autocomplete="name" minlength="2" maxlength="40" required placeholder="Votre nom">
-          <label for="register-email">Adresse e-mail</label>
-          <input id="register-email" name="email" type="email" autocomplete="email" maxlength="254" required placeholder="vous@exemple.fr">
+          <label for="register-name">Pseudonyme</label>
+          <input id="register-username" name="username" type="text" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,22}[A-Za-z0-9]" required placeholder="Choisissez un pseudonyme">
+          <p class="hint">3 à 24 caractères : lettres, chiffres, point, tiret ou tiret bas.</p>
           <label for="register-password">Mot de passe</label>
           <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required placeholder="12 caractères minimum">
           <p class="hint">Utilisez au moins 12 caractères. Ne réutilisez pas un mot de passe déjà utilisé ailleurs.</p>
@@ -73,8 +72,7 @@
             <p>Vous êtes connecté à Lauwk.</p>
           </div>
           <dl class="account-details">
-            <div><dt>Nom affiché</dt><dd id="account-name"></dd></div>
-            <div><dt>Adresse e-mail</dt><dd id="account-email"></dd></div>
+            <div><dt>Pseudonyme</dt><dd id="account-name"></dd></div>
           </dl>
           <button class="submit secondary" id="logout-button" type="button">Se déconnecter</button>
           <p class="hint">Les conversations privées seront disponibles dans une prochaine étape.</p>
