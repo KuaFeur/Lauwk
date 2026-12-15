@@ -13,7 +13,7 @@ ARG REDIS_VERSION=8.12.2
 ARG REDIS_SHA256=29541480b7c953f555e18f0405fa3444a4df60e0140fcbfb7064d151b528d29a
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl build-essential libssl-dev pkg-config \
-    && curl -fsSLo /tmp/redis.tar.gz "https://github.com/redis/redis/releases/download/${REDIS_VERSION}/redis-full-${REDIS_VERSION}.tar.gz" \
+    && curl -fsSL -o /tmp/redis.tar.gz "https://github.com/redis/redis/releases/download/${REDIS_VERSION}/redis-full-${REDIS_VERSION}.tar.gz" \
     && echo "${REDIS_SHA256}  /tmp/redis.tar.gz" | sha256sum -c - \
     && mkdir -p /usr/src/redis \
     && tar -xzf /tmp/redis.tar.gz --strip-components=1 -C /usr/src/redis \
