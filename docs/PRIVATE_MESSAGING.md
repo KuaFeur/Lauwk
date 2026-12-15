@@ -88,7 +88,7 @@ Transfer properties:
 - Incomplete uploads expire after 24 hours and are cleaned during a later upload creation.
 - Each chunk is checked against its stored SHA-256 digest; finalization verifies the SHA-256 digest of the complete byte stream.
 - Re-uploading an identical chunk is idempotent; a different payload for an existing chunk is rejected.
-- The server stores chunks under `DATA_DIR/attachments/{uuid}`; the Pelican data volume must be persistent and included in backup/restore procedures.
+- The server stores chunks under `DATA_DIR/attachments/{uuid}`; chunk writes are synced before their database records are committed. Startup reconciliation removes orphan/deleted directories, expires incomplete uploads and marks ready attachments unavailable if chunk files are missing or have incorrect lengths. The Pelican data volume must be persistent and included in backup/restore procedures.
 - Completed files remain available until their owning message is deleted.
 - The server stores no filename, MIME type or plaintext attachment key.
 
