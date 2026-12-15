@@ -3,6 +3,7 @@
 FROM rust:1-bookworm AS app-builder
 WORKDIR /build
 COPY Cargo.toml ./
+COPY migrations ./migrations
 COPY src ./src
 COPY web ./web
 COPY assets ./assets
