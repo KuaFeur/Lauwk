@@ -29,5 +29,10 @@ jobs:
         run: cargo check
       - name: Tests
         run: cargo test --all-targets
+      - name: Format and test the isolated post-quantum MLS prototype
+        run: |
+          cargo fmt --manifest-path crypto-prototype/Cargo.toml
+          cargo fmt --manifest-path crypto-prototype/Cargo.toml -- --check
+          cargo test --manifest-path crypto-prototype/Cargo.toml
       - name: Lint
         run: cargo clippy --all-targets --all-features -- -D warnings
