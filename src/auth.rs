@@ -310,7 +310,7 @@ async fn login(
         _ => {
             return Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
-                "Adresse e-mail ou mot de passe incorrect.",
+                "Pseudonyme ou mot de passe incorrect.",
             ));
         }
     };
