@@ -172,6 +172,7 @@ fi
 if ! admin_psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$POSTGRES_USER'" | grep -q 1; then
   admin_psql -c "CREATE ROLE \"$POSTGRES_USER\" LOGIN PASSWORD '$POSTGRES_PASSWORD' NOSUPERUSER NOCREATEDB NOCREATEROLE"
 fi
+admin_psql -c "ALTER ROLE \"$POSTGRES_USER\" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"
 
 if ! admin_psql -tAc "SELECT 1 FROM pg_database WHERE datname = '$POSTGRES_DB'" | grep -q 1; then
   PGPASSWORD="$ADMIN_PASSWORD" gosu postgres createdb -h 127.0.0.1 -p "$POSTGRES_PORT" \
