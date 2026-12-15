@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Rust is the committed implementation language. The initial web server is implemented with Axum and Tokio. The container runtime now bundles PostgreSQL 19 and Redis 8.12.2 for upcoming application development. The application schema, precise data ownership, Redis usage and cryptographic protocol remain subject to documented decisions.
+**Status:** Rust is the committed implementation language. The initial web server is implemented with Axum and Tokio. The container runtime now bundles PostgreSQL 19 and Redis 8.12.2 for upcoming application development. The initial account schema and session lifecycle are implemented with SQLx migrations. Messaging data ownership, Redis usage and the cryptographic protocol remain subject to documented decisions.
 
 ## Product boundaries
 
@@ -12,7 +12,7 @@ Lauwk provides private one-to-one conversations and private groups. Public chann
 - **Phase 2 — Applications:** begin additional applications only after the web version meets agreed stability, security and operational criteria.
 - **Language:** Rust for the web application and future applications. Shared Rust crates should hold domain logic and protocol code where practical.
 - **Web server:** Axum on Tokio for the current Rust service.
-- **Relational storage:** PostgreSQL 19 is bundled in the development/runtime image. The schema, migrations, retention rules and least-privilege application roles must be designed before user data is stored.
+- **Relational storage:** PostgreSQL 19 is bundled in the development/runtime image. SQLx migrations define account, session and authentication-rate-limit tables. All untrusted SQL values are bound as query parameters. Messaging schema, retention rules and least-privilege application roles still require separate design.
 - **Ephemeral/cache services:** Redis 8.12.2 is bundled. Its use for cache, rate limits, ephemeral coordination or queues must be explicitly specified; it must not become an undocumented source of truth.
 - **Browser boundary:** browser-specific code may require WebAssembly and browser APIs. Native Rust code cannot simply be assumed to compile to WASM; dependencies must be checked for target compatibility.
 
@@ -37,7 +37,7 @@ The current single-container Pelican image runs three separate processes:
 
 Only the web port is exposed. Database processes run as dedicated unprivileged system users. PostgreSQL and Redis data are stored under `DATA_DIR` (default `/home/container/.lauwk`), which must reside on persistent storage. The entrypoint initializes the stores and supervises process lifecycles.
 
-This bundled topology is a convenience for the initial single-container deployment, not a requirement for the logical architecture. A larger production deployment may split PostgreSQL and Redis into separately managed services with independent resource limits, backup policies, upgrades and network controls. The current landing page does not yet read or write either database.
+This bundled topology is a convenience for the initial single-container deployment, not a requirement for the logical architecture. A larger production deployment may split PostgreSQL and Redis into separately managed services with independent resource limits, backup policies, upgrades and network controls. The account API uses PostgreSQL for accounts, sessions and rate-limit buckets. Redis remains unused by the application.
 
 ## Logical components
 
@@ -97,3 +97,18 @@ This is a logical target diagram, not a statement that these application feature
 - Disaster recovery, backup encryption and operational retention.
 
 These decisions must be recorded with rationale, threat analysis, browser compatibility, dependency audit status and migration implications before implementation.
+
+
+## Account and session foundation
+
+The first authentication milestone provides:
+- Email-based account registration and login.
+- Argon2id password verifiers (19 MiB memory, two iterations, one lane).
+- Random 256-bit session tokens; only SHA-256 token digests are stored in PostgreSQL.
+- HttpOnly, SameSite=Lax cookies, Secure by default, with a 30-day absolute expiry.
+- Same-origin validation for state-changing authentication requests.
+- Parameterized SQL through SQLx bind parameters; no user input is interpolated into SQL.
+- Database-backed per-email/action attempt windows and a bounded pool of concurrent Argon2 operations.
+- Generic login failures and a dummy password hash for unknown accounts.
+
+This is an account foundation, not a complete messaging launch. Email ownership verification, password reset/recovery, MFA/passkeys, account deletion, device management and independent security review remain outstanding. /app is the public sign-in surface; private conversation APIs must still enforce authorization independently.
