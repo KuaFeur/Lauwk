@@ -5,7 +5,7 @@
 mod tests {
     use openmls::{
         prelude::{
-            tls_codec::Serialize,
+            tls_codec::Deserialize,
             BasicCredential, Ciphersuite, CredentialWithKey, Extensions, KeyPackage,
             MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageIn,
             ProcessedMessageContent, ProtocolMessage, StagedWelcome,
@@ -13,7 +13,7 @@ mod tests {
     };
     use openmls_basic_credential::SignatureKeyPair;
     use openmls_libcrux_crypto::Provider;
-    use openmls_traits::{signatures::Signer, OpenMlsProvider};
+    use openmls_traits::{crypto::OpenMlsCrypto, OpenMlsProvider};
 
     fn credential(
         identity: &[u8],
