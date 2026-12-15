@@ -4,6 +4,8 @@
 
 # Lauwk
 
+**Website:** [https://lauwk.voxy-bot.xyz](https://lauwk.voxy-bot.xyz)
+
 Lauwk is an independent, privacy-focused messaging project built around private one-to-one conversations and private groups. Its goals are end-to-end encryption by default, strong account and device security, minimal data collection, and no advertising or tracking.
 
 **Project status:** early design and security-foundation stage. The project is committed to a Rust codebase for both the web client and future applications. Initial development will focus exclusively on the web version; native/desktop applications will follow once the web version is stable. The Rust web framework and cryptographic protocol have not yet been selected. Security properties described here are requirements, not claims of implemented functionality.
