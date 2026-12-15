@@ -1,0 +1,13 @@
+[package]
+name = "lauwk-crypto-prototype"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Isolated OpenMLS post-quantum protocol feasibility tests for Lauwk"
+
+[dependencies]
+openmls = { version = "=0.10.0-rc.1", features = ["libcrux-provider", "draft-ietf-mls-pq-ciphersuites"] }
+openmls_basic_credential = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_libcrux_crypto = { version = "=0.5.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_traits = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
