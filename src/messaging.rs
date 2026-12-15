@@ -82,6 +82,13 @@ struct GroupRequest { name_envelope: String, members: Vec<String>, device_id: Uu
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NewDeviceRequest { id: Uuid, label: String, protocol_version: i16, bundle: String }
+
+#[derive(Serialize)]
+struct DeviceItem { id: Uuid, label: String, protocol_version: i16, bundle: String, created_at: String, last_seen_at: String }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NewMessageRequest {
     id: Uuid,
     device_id: Uuid,
@@ -122,6 +129,7 @@ struct ConversationItem {
     created_at: String,
     updated_at: String,
     members: Vec<MemberItem>,
+    metadata_envelope: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -180,6 +188,8 @@ struct AttachmentChunk {
 
 pub fn router(state: MessagingState) -> Router {
     Router::new()
+        .route("/devices", get(list_devices).post(create_device))
+        .route("/devices/:id", delete(revoke_device))
         .route("/conversations", get(list_conversations))
         .route("/conversations/direct", post(create_direct))
         .route("/conversations/group", post(create_group))
@@ -240,10 +250,50 @@ async fn require_device(state: &MessagingState, user_id: Uuid, device_id: Uuid) 
     if exists { Ok(()) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "Appareil invalide ou révoqué.")) }
 }
 
+
+async fn list_devices(State(state):State<MessagingState>,headers:HeaderMap)->Result<Json<Vec<DeviceItem>>,ApiError>{
+    let user_id=current_user(&state,&headers).await?;
+    let rows=sqlx::query("SELECT d.id,d.label,d.created_at::text AS created_at,d.last_seen_at::text AS last_seen_at,b.protocol_version,b.bundle FROM devices d JOIN device_key_bundles b ON b.device_id=d.id WHERE d.user_id=$1 AND d.revoked_at IS NULL ORDER BY d.created_at")
+        .bind(user_id).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+    let items=rows.into_iter().map(|r|Ok(DeviceItem{
+        id:r.try_get("id").map_err(|_|ApiError::internal())?,
+        label:r.try_get("label").map_err(|_|ApiError::internal())?,
+        protocol_version:r.try_get("protocol_version").map_err(|_|ApiError::internal())?,
+        bundle:URL_SAFE_NO_PAD.encode(r.try_get::<Vec<u8>,_>("bundle").map_err(|_|ApiError::internal())?),
+        created_at:r.try_get("created_at").map_err(|_|ApiError::internal())?,
+        last_seen_at:r.try_get("last_seen_at").map_err(|_|ApiError::internal())?,
+    })).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn create_device(State(state):State<MessagingState>,headers:HeaderMap,Json(input):Json<NewDeviceRequest>)->Result<(StatusCode,Json<DeviceItem>),ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    let label=input.label.trim();
+    if label.is_empty()||label.len()>48||input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Informations d'appareil invalides."));}
+    let bundle=decode_envelope(&input.bundle,65536)?;
+    let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
+    sqlx::query("INSERT INTO devices(id,user_id,label) VALUES($1,$2,$3)")
+        .bind(input.id).bind(user_id).bind(label).execute(&mut *tx).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Cet identifiant d'appareil existe déjà.")}else{ApiError::internal()})?;
+    sqlx::query("INSERT INTO device_key_bundles(device_id,protocol_version,bundle) VALUES($1,$2,$3)")
+        .bind(input.id).bind(input.protocol_version).bind(&bundle).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    tx.commit().await.map_err(|_|ApiError::internal())?;
+    Ok((StatusCode::CREATED,Json(DeviceItem{id:input.id,label:label.to_owned(),protocol_version:input.protocol_version,bundle:URL_SAFE_NO_PAD.encode(bundle),created_at:String::new(),last_seen_at:String::new()})))
+}
+
+async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    let result=sqlx::query("UPDATE devices SET revoked_at=NOW() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL")
+        .bind(device_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Appareil introuvable."));}
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn list_conversations(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<ConversationItem>>, ApiError> {
     let user_id = current_user(&state, &headers).await?;
     let rows = sqlx::query(
-        "SELECT c.id, c.kind, c.created_at::text AS created_at, c.updated_at::text AS updated_at          FROM conversations c JOIN conversation_members mine ON mine.conversation_id=c.id          WHERE mine.user_id=$1 AND mine.left_at IS NULL ORDER BY c.updated_at DESC LIMIT 200"
+        "SELECT c.id, c.kind, c.metadata_envelope, c.created_at::text AS created_at, c.updated_at::text AS updated_at          FROM conversations c JOIN conversation_members mine ON mine.conversation_id=c.id          WHERE mine.user_id=$1 AND mine.left_at IS NULL ORDER BY c.updated_at DESC LIMIT 200"
     ).bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
@@ -262,6 +312,7 @@ async fn list_conversations(State(state): State<MessagingState>, headers: Header
             created_at: row.try_get("created_at").map_err(|_| ApiError::internal())?,
             updated_at: row.try_get("updated_at").map_err(|_| ApiError::internal())?,
             members,
+            metadata_envelope: row.try_get::<Option<Vec<u8>>,_>("metadata_envelope").map_err(|_| ApiError::internal())?.map(|v| URL_SAFE_NO_PAD.encode(v)),
         });
     }
     Ok(Json(items))
@@ -323,20 +374,18 @@ async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, J
     if ids.len() < 2 { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Ajoute au moins un autre membre.")); }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO conversations(id,kind,created_by) VALUES($1,'group',$2)")
-        .bind(id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("INSERT INTO conversations(id,kind,created_by,metadata_envelope) VALUES($1,'group',$2,$3)")
+        .bind(id).bind(user_id).bind(&name).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     for member in ids {
         sqlx::query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,CASE WHEN $2=$3 THEN 'owner' ELSE 'member' END)")
             .bind(id).bind(member).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     }
-    // The encrypted group name is carried by the first protocol envelope, never stored as plaintext metadata.
-    let _ = name;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     conversation_response(&state, id, StatusCode::CREATED).await
 }
 
 async fn conversation_response(state: &MessagingState, id: Uuid, status: StatusCode) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
-    let row = sqlx::query("SELECT id,kind,created_at::text AS created_at,updated_at::text AS updated_at FROM conversations WHERE id=$1")
+    let row = sqlx::query("SELECT id,kind,metadata_envelope,created_at::text AS created_at,updated_at::text AS updated_at FROM conversations WHERE id=$1")
         .bind(id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     let rows = sqlx::query("SELECT u.id AS user_id,u.username,cm.role FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at")
         .bind(id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
@@ -351,6 +400,7 @@ async fn conversation_response(state: &MessagingState, id: Uuid, status: StatusC
         created_at:row.try_get("created_at").map_err(|_|ApiError::internal())?,
         updated_at:row.try_get("updated_at").map_err(|_|ApiError::internal())?,
         members,
+        metadata_envelope:row.try_get::<Option<Vec<u8>>,_>("metadata_envelope").map_err(|_|ApiError::internal())?.map(|v|URL_SAFE_NO_PAD.encode(v)),
     })))
 }
 
@@ -410,7 +460,8 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     }
     sqlx::query("UPDATE conversations SET updated_at=NOW() WHERE id=$1").bind(conversation_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     tx.commit().await.map_err(|_|ApiError::internal())?;
-    Ok((StatusCode::CREATED,Json(MessageItem{id:input.id,sender_user_id:user_id,sender_device_id:input.device_id,protocol_version:input.protocol_version,envelope:URL_SAFE_NO_PAD.encode(envelope),reply_to_message_id:input.reply_to_message_id,attachment_ids:input.attachment_ids,created_at:"".into(),edited_at:None,deleted:false})))
+    let created_at:String=sqlx::query_scalar("SELECT created_at::text FROM encrypted_messages WHERE id=$1").bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    Ok((StatusCode::CREATED,Json(MessageItem{id:input.id,sender_user_id:user_id,sender_device_id:input.device_id,protocol_version:input.protocol_version,envelope:URL_SAFE_NO_PAD.encode(envelope),reply_to_message_id:input.reply_to_message_id,attachment_ids:input.attachment_ids,created_at,edited_at:None,deleted:false})))
 }
 
 async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap,Json(input):Json<EditMessageRequest>)->Result<StatusCode,ApiError>{
@@ -418,7 +469,7 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
     let user_id=current_user(&state,&headers).await?;
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
     if input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
-    let result=sqlx::query("UPDATE encrypted_messages SET envelope=$1,protocol_version=$2,edited_at=NOW() WHERE id=$3 AND sender_user_id=$4 AND deleted_at IS NULL")
+    let result=sqlx::query("UPDATE encrypted_messages m SET envelope=$1,protocol_version=$2,edited_at=NOW() WHERE m.id=$3 AND m.sender_user_id=$4 AND m.deleted_at IS NULL AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$4 AND cm.left_at IS NULL)")
         .bind(envelope).bind(input.protocol_version).bind(message_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou modification non autorisée."));}
     Ok(StatusCode::NO_CONTENT)
@@ -427,7 +478,7 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
 async fn delete_message(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
-    let result=sqlx::query("UPDATE encrypted_messages SET envelope=decode('00','hex'),deleted_at=NOW(),edited_at=NULL WHERE id=$1 AND sender_user_id=$2 AND deleted_at IS NULL")
+    let result=sqlx::query("UPDATE encrypted_messages m SET envelope=decode('00','hex'),deleted_at=NOW(),edited_at=NULL WHERE m.id=$1 AND m.sender_user_id=$2 AND m.deleted_at IS NULL AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL)")
         .bind(message_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou suppression non autorisée."));}
     Ok(StatusCode::NO_CONTENT)
