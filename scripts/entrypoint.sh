@@ -45,7 +45,7 @@ store_secret() {
 }
 
 mkdir -p "$DATA_DIR" "$PGDATA" "$REDIS_DIR" /run/postgresql
-chown root:root "$DATA_DIR"
+chown 0:0 "$DATA_DIR"
 chmod 0755 "$DATA_DIR"
 chown -R postgres:postgres "$PGDATA"
 chown -R redis:redis "$REDIS_DIR"
