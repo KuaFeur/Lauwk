@@ -102,13 +102,17 @@ These decisions must be recorded with rationale, threat analysis, browser compat
 ## Account and session foundation
 
 The first authentication milestone provides:
-- Email-based account registration and login.
+- Pseudonym-only account registration and login; no email address is requested or stored.
 - Argon2id password verifiers (19 MiB memory, two iterations, one lane).
 - Random 256-bit session tokens; only SHA-256 token digests are stored in PostgreSQL.
 - HttpOnly, SameSite=Lax cookies, Secure by default, with a 30-day absolute expiry.
 - Same-origin validation for state-changing authentication requests.
 - Parameterized SQL through SQLx bind parameters; no user input is interpolated into SQL.
-- Database-backed per-email/action attempt windows and a bounded pool of concurrent Argon2 operations.
+- Database-backed per-pseudonym/action attempt windows and a bounded pool of concurrent Argon2 operations.
 - Generic login failures and a dummy password hash for unknown accounts.
 
-This is an account foundation, not a complete messaging launch. Email ownership verification, password reset/recovery, MFA/passkeys, account deletion, device management and independent security review remain outstanding. /app is the public sign-in surface; private conversation APIs must still enforce authorization independently.
+This is an account foundation, not a complete messaging launch.
+
+## Private messaging transport foundation
+
+Migration 0003 adds account-owned devices, opaque public key-bundle storage, direct/group conversation metadata, membership records and ciphertext-only message envelopes. This is database groundwork only: no messaging API, client cryptography, handshake, ratchet, group rekeying or message delivery is implemented yet. See [Private messaging transport foundation](PRIVATE_MESSAGING.md). Password reset/recovery, MFA/passkeys, account deletion, device management and independent security review remain outstanding. /app is the public sign-in surface; private conversation APIs must still enforce authorization independently.
