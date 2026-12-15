@@ -50,7 +50,7 @@
     loginTab.hidden = true;
     registerTab.hidden = true;
     accountPanel.hidden = false;
-    document.querySelector("#account-name").textContent = user.display_name;
+    document.querySelector("#account-name").textContent = user.username;
     
     showStatus("Connexion établie.", true);
   }
