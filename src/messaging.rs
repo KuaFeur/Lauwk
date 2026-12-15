@@ -827,3 +827,43 @@ fn decode_sha256(encoded:&str)->Result<Vec<u8>,ApiError>{
 }
 
 fn hex(bytes:&[u8])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_hex_parser_accepts_exact_32_byte_digest() {
+        let digest = "00".repeat(32);
+        assert_eq!(decode_sha256(&digest).expect("valid SHA-256"), vec![0_u8; 32]);
+    }
+
+    #[test]
+    fn sha256_hex_parser_rejects_wrong_length_and_non_hex() {
+        assert!(decode_sha256("00").is_err());
+        assert!(decode_sha256(&"gg".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn envelope_decoder_enforces_base64url_and_size() {
+        assert_eq!(decode_envelope("aGVsbG8", 5).expect("valid envelope"), b"hello");
+        assert!(decode_envelope("not base64", 64).is_err());
+        assert!(decode_envelope("aGVsbG8", 4).is_err());
+        assert!(decode_envelope("", 64).is_err());
+    }
+
+    #[test]
+    fn attachment_chunking_covers_the_500_mb_limit() {
+        let chunks = (MAX_ATTACHMENT as usize).div_ceil(CHUNK_SIZE);
+        assert_eq!(chunks, 120);
+        assert!(chunks <= 125);
+        assert_eq!((CHUNK_SIZE * 2).div_ceil(CHUNK_SIZE), 2);
+        assert_eq!((CHUNK_SIZE + 1).div_ceil(CHUNK_SIZE), 2);
+    }
+
+    #[test]
+    fn digest_hex_encoding_is_lowercase_and_fixed_width() {
+        assert_eq!(hex(&[0x00, 0x0a, 0xff]), "000aff");
+    }
+}
