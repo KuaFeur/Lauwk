@@ -88,28 +88,27 @@ jobs:
           docker exec lauwk-smoke pg_isready -h 127.0.0.1 -p 5432
           docker exec lauwk-smoke bash -lc 'PGPASSWORD="$(cat /home/container/.lauwk/.postgres_password)" psql -h 127.0.0.1 -p 5432 -U lauwk -d lauwk -tAc "SELECT 1"' | grep -q 1
           docker exec lauwk-smoke bash -lc 'PGPASSWORD="$(cat /home/container/.lauwk/.postgres_password)" psql -h 127.0.0.1 -p 5432 -U lauwk -d lauwk -tAc "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"' | grep -q f
-      - name: Verify account registration, login and session revocation
+      - name: Verify pseudonym registration, login and session revocation
         run: |
-          email="ci-\${GITHUB_RUN_ID}'--@example.test"
-          display_name="CI ' -- injection probe"
-          password="C1-very-long-ci-password-2026"
-          register_payload="$(jq -cn --arg email "$email" --arg password "$password" --arg name "$display_name" '{email:$email,password:$password,display_name:$name}')"
+          username="ci_${GITHUB_RUN_ID}"
+          password="C1-ci-'quoted-password-2026"
+          register_payload="$(jq -cn --arg username "$username" --arg password "$password" '{username:$username,password:$password}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/register.json" --dump-header "$RUNNER_TEMP/register.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/register --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$register_payload")"
           test "$status" = "201"
-          jq -e --arg email "$email" --arg name "$display_name" '.user.email == $email and .user.display_name == $name' "$RUNNER_TEMP/register.json"
+          jq -e --arg username "$username" '.user.username == $username' "$RUNNER_TEMP/register.json"
           token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/register.headers")"
           test -n "$token"
-          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$token" | jq -e --arg email "$email" '.user.email == $email'
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$token" | jq -e --arg username "$username" '.user.username == $username'
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/logout --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$token")"
           test "$status" = "204"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$token")"
           test "$status" = "401"
-          login_payload="$(jq -cn --arg email "$email" --arg password "$password" '{email:$email,password:$password}')"
+          login_payload="$(jq -cn --arg username "$username" --arg password "$password" '{username:$username,password:$password}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/login.json" --dump-header "$RUNNER_TEMP/login.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/login --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$login_payload")"
           test "$status" = "200"
           login_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login.headers")"
           test -n "$login_token"
-          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_token" | jq -e --arg email "$email" '.user.email == $email'
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_token" | jq -e --arg username "$username" '.user.username == $username'
       - name: Remove smoke-test container
         if: always()
         run: docker rm -f lauwk-smoke || true
