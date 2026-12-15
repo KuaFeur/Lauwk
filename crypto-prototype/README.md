@@ -17,14 +17,15 @@ The crate exposes `export_encrypted_snapshot` and `restore_encrypted_snapshot` f
 - Rejects a wrong passphrase, wrong context, malformed header and tampering.
 - Zeroizes the derived key and temporary serialized plaintext buffers.
 
-The intended browser flow is to store only the encrypted snapshot in IndexedDB. The caller must persist a fresh snapshot before sending an outbound MLS message or acknowledging an inbound state-changing message. The IndexedDB wrapper and this commit-before-send orchestration are not implemented yet.
+The intended browser flow is to store only the encrypted snapshot in IndexedDB. The caller must persist a fresh snapshot before sending an outbound MLS message or acknowledging an inbound state-changing message. The browser-facing `LauwkCryptoState` WebAssembly wrapper can create/restore a state manager and export encrypted snapshots. A separate `web/crypto-storage.js` module provides atomic IndexedDB save/load/delete operations for those encrypted bytes. These pieces are not yet wired into the login flow or application UI, and commit-before-send orchestration is not implemented.
 
 ## Build status
 
 - Native test suite: passed in CI.
 - WebAssembly `wasm32-unknown-unknown` library compilation: passed in CI.
-- JavaScript/WASM bindings and IndexedDB integration: not implemented.
-- MLS group operations exposed to the browser: not implemented.
+- WebAssembly bindings for encrypted local-state restore/export: implemented and compile-checked.
+- IndexedDB save/load/delete helper: implemented and syntax-checked, but not wired into the app.
+- MLS group creation, key-package exchange and message encryption exposed to the browser: not implemented.
 
 **Experimental only:** this is an IETF draft ciphersuite on a release-candidate protocol implementation. The OpenMLS audit of earlier releases does not audit this release candidate or this ciphersuite. Passing tests is not a security audit and does not authorize production use.
 
