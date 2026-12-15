@@ -41,7 +41,7 @@ The threat model considers:
 - Network observers able to observe traffic metadata.
 - A curious or compromised service operator.
 
-The server is not trusted with conversation plaintext or private encryption keys. Clients, devices, server APIs, databases, object storage, notification delivery and build infrastructure are separate trust boundaries.
+The server is designed not to require conversation plaintext or private encryption keys. However, the current client cryptographic layer is not implemented, so this is an architectural requirement rather than a delivered E2EE guarantee. Clients, devices, server APIs, databases, attachment storage, notification delivery and build infrastructure are separate trust boundaries.
 
 ## 4. Current bundled runtime
 
@@ -58,10 +58,10 @@ This packaging choice does not make the database contents encrypted at rest. Hos
 | Account takeover | Argon2id password hashing, opaque hashed session tokens, origin checks, rate limits and session revocation; passkeys/2FA remain future work |
 | Device theft | Local secure storage, device lock integration, remote revocation |
 | Replay or message tampering | Protocol-level nonces, sequence/state validation and authenticated encryption |
-| Cross-user data access | Server-side authorization on every operation; tenant/conversation isolation tests |
+| Cross-user data access | Server-side authorization on every conversation/message/reaction/attachment operation; cross-account integration tests |
 | Injection and parser abuse | Strict request schemas, SQLx bound parameters, output encoding with DOM text APIs, 16 KiB JSON body limit and bounded password inputs |
 | Abuse and resource exhaustion | Per-action quotas, 429 responses, concurrency and payload limits |
-| Malicious uploads | Size/type limits, isolated processing, opaque encrypted storage |
+| Malicious uploads | 500 MB cap, 4 MiB chunks, SHA-256 integrity checks, membership-gated downloads; client-side encryption and content handling still required |
 | Database credential or volume theft | Loopback-only listeners, restricted filesystem permissions, encrypted backups, credential rotation procedure |
 | Supply-chain compromise | Lockfiles, dependency review, provenance and protected releases |
 | Metadata exposure | Minimise collection, access, retention and disclosure |
@@ -91,6 +91,6 @@ Review this model whenever a new data flow, client platform, cryptographic proto
 
 The initial account implementation uses PostgreSQL-backed users and sessions. Passwords are never stored directly: Argon2id verifiers use a per-password random salt and the OWASP baseline parameters of 19 MiB memory, two iterations and one lane. Session cookies contain a random 256-bit bearer token; PostgreSQL stores only its SHA-256 digest. Cookies are HttpOnly, SameSite=Lax and Secure by default, with a 30-day absolute lifetime. Logout revokes the current session.
 
-Registration and login require an exact configured Origin on state-changing requests. Authentication attempts are rate-limited per normalized pseudonym and action in PostgreSQL, and concurrent password-hash operations are bounded to protect memory and CPU. Login errors do not disclose whether an account exists. Request bodies and password lengths are bounded. SQL statements use positional PostgreSQL bind parameters for all user-controlled values.
+Registration and login require an exact configured Origin on state-changing requests. Authentication attempts are rate-limited per normalized pseudonym and action in PostgreSQL, and concurrent password-hash operations are bounded to protect memory and CPU. Login errors do not disclose whether an account exists. Request bodies and password lengths are bounded. Messaging envelopes are capped at 1 MiB, reactions at 4 KiB, group metadata at 4 KiB, and attachment chunks at 4 MiB with a 500 MB total cap. SQL statements use positional PostgreSQL bind parameters for all user-controlled values.
 
-These controls do not yet provide password reset, MFA/passkeys, per-network/IP throttling, device management, account deletion or an independent security audit. The pseudonym-based limiter is not a substitute for edge-level abuse protection. SQL parameterization prevents injection through bound values, but dynamic SQL identifiers must never be sourced from user input.
+These controls do not yet provide password reset, MFA/passkeys, per-network/IP throttling, message/reaction quotas, account deletion, authenticated device pairing, client-side cryptography or an independent security audit. The pseudonym-based account limiter and five-active-upload cap are not substitutes for edge-level abuse protection. The messaging smoke tests validate API/storage mechanics only; their fixture bytes are not proof of encryption. SQL parameterization prevents injection through bound values, but dynamic SQL identifiers must never be sourced from user input.
