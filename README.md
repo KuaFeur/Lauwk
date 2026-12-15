@@ -53,13 +53,15 @@ The `/app` route is a sign-in surface, not an authorization boundary. Every futu
 
 ## Development
 
-Requirements: Rust stable with edition 2024 support.
+Requirements: Rust stable with edition 2024 support and a PostgreSQL 19 database.
+
+Set DATABASE_URL to a restricted application database role, PUBLIC_ORIGIN to the exact browser origin, and COOKIE_SECURE=true when using HTTPS. The application applies embedded SQLx migrations at startup.
 
 ```sh
-cargo run
+DATABASE_URL='postgresql://lauwk:password@127.0.0.1:5432/lauwk' PUBLIC_ORIGIN='http://localhost:6410' COOKIE_SECURE=false cargo run
 ```
 
-The standalone Rust development command runs only the web process. For the complete bundled runtime, build and run the Docker image.
+The standalone Rust development command runs only the web process and requires PostgreSQL to be started separately. For the complete bundled runtime, build and run the Docker image.
 
 ## Documentation
 
