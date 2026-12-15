@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.89-bookworm AS app-builder
+FROM rust:1-bookworm AS app-builder
 WORKDIR /build
 COPY Cargo.toml ./
 COPY src ./src
@@ -54,6 +54,5 @@ ENV PORT=6410 \
     RUST_LOG=lauwk=info,tower_http=info
 WORKDIR /home/container
 EXPOSE 6410
-VOLUME ["/home/container/.lauwk"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["/usr/local/bin/healthcheck.sh"]
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
