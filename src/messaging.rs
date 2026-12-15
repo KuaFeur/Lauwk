@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::Arc,
 };
@@ -494,9 +495,13 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
         if !valid{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Message de réponse introuvable."));}
     }
     if input.attachment_ids.len()>32{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Trop de pièces jointes pour un message."));}
+    let unique_attachments: HashSet<Uuid> = input.attachment_ids.iter().copied().collect();
+    if unique_attachments.len() != input.attachment_ids.len() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une pièce jointe ne peut apparaître qu'une fois par message."));
+    }
     let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
     for attachment_id in &input.attachment_ids{
-        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attachments WHERE id=$1 AND conversation_id=$2 AND sender_user_id=$3 AND state='ready')")
+        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attachments a WHERE a.id=$1 AND a.conversation_id=$2 AND a.sender_user_id=$3 AND a.state='ready' AND NOT EXISTS(SELECT 1 FROM message_attachments ma WHERE ma.attachment_id=a.id))")
             .bind(attachment_id).bind(conversation_id).bind(user_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::internal())?;
         if !valid{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Pièce jointe invalide ou non finalisée."));}
     }
@@ -558,7 +563,7 @@ async fn delete_message(State(state):State<MessagingState>,Path(message_id):Path
 
 async fn list_reactions(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap)->Result<Json<Vec<ReactionItem>>,ApiError>{
     let user_id=current_user(&state,&headers).await?;
-    let rows=sqlx::query("SELECT r.id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL WHERE r.message_id=$1 ORDER BY r.created_at")
+    let rows=sqlx::query("SELECT r.id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL WHERE r.message_id=$1 AND m.deleted_at IS NULL ORDER BY r.created_at")
         .bind(message_id).bind(user_id).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
     let items=rows.into_iter().map(|r|Ok(ReactionItem{
         id:r.try_get("id").map_err(|_|ApiError::internal())?,
@@ -717,7 +722,7 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
 
 async fn download_chunk(State(state):State<MessagingState>,Path((id,index)):Path<(Uuid,i32)>,headers:HeaderMap)->Result<Response,ApiError>{
     let user_id=current_user(&state,&headers).await?;
-    let row=sqlx::query("SELECT a.chunk_count,a.conversation_id,c.byte_length,c.sha256 FROM attachments a JOIN conversation_members cm ON cm.conversation_id=a.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL JOIN attachment_chunks c ON c.attachment_id=a.id AND c.chunk_index=$3 WHERE a.id=$1 AND a.state='ready'")
+    let row=sqlx::query("SELECT a.chunk_count,a.conversation_id,c.byte_length,c.sha256 FROM attachments a JOIN conversation_members cm ON cm.conversation_id=a.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL JOIN attachment_chunks c ON c.attachment_id=a.id AND c.chunk_index=$3 WHERE a.id=$1 AND a.state='ready' AND EXISTS(SELECT 1 FROM message_attachments ma JOIN encrypted_messages m ON m.id=ma.message_id WHERE ma.attachment_id=a.id AND m.deleted_at IS NULL)")
         .bind(id).bind(user_id).bind(index).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?
         .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Fichier introuvable."))?;
     let count:i32=row.try_get("chunk_count").map_err(|_|ApiError::internal())?;
