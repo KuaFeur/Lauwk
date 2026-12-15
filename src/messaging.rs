@@ -11,11 +11,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
 };
-use tokio::{fs, io::AsyncReadExt};
+use tokio::{fs, io::{AsyncReadExt, AsyncWriteExt}};
 use tower_http::set_header::SetResponseHeaderLayer;
 use uuid::Uuid;
 
@@ -40,6 +40,92 @@ impl MessagingState {
             public_origin: Arc::from(public_origin.trim_end_matches('/').to_owned()),
             storage_dir: Arc::new(storage_dir),
         }
+    }
+
+    pub async fn initialize(
+        pool: PgPool,
+        public_origin: String,
+        storage_dir: PathBuf,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let state = Self::new(pool, public_origin, storage_dir);
+        let root = state.storage_dir.join("attachments");
+        fs::create_dir_all(&root).await?;
+
+        let expired: Vec<Uuid> = sqlx::query_scalar(
+            "DELETE FROM attachments WHERE state='uploading' AND expires_at<=NOW() RETURNING id"
+        )
+        .fetch_all(&state.pool)
+        .await?;
+        for id in expired {
+            let _ = fs::remove_dir_all(state.attachment_dir(id)).await;
+        }
+
+        let rows = sqlx::query("SELECT id,state,chunk_count FROM attachments")
+            .fetch_all(&state.pool)
+            .await?;
+        let mut records = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let id: Uuid = row.try_get("id")?;
+            let status: String = row.try_get("state")?;
+            let count: i32 = row.try_get("chunk_count")?;
+            records.insert(id, (status, count));
+        }
+
+        let mut entries = fs::read_dir(&root).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            if !entry.file_type().await?.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let keep = Uuid::parse_str(&name)
+                .ok()
+                .and_then(|id| records.get(&id))
+                .is_some_and(|(status, _)| status != "deleted");
+            if !keep {
+                let _ = fs::remove_dir_all(entry.path()).await;
+            }
+        }
+
+        for (id, (status, count)) in records {
+            if status == "deleted" {
+                let _ = fs::remove_dir_all(state.attachment_dir(id)).await;
+                continue;
+            }
+            if status != "ready" {
+                continue;
+            }
+            let chunks = sqlx::query(
+                "SELECT chunk_index,byte_length FROM attachment_chunks WHERE attachment_id=$1 ORDER BY chunk_index"
+            )
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
+            let mut valid = chunks.len() == count as usize;
+            for (expected_index, chunk) in chunks.iter().enumerate() {
+                let index: i32 = chunk.try_get("chunk_index")?;
+                let byte_length: i32 = chunk.try_get("byte_length")?;
+                if index != expected_index as i32 {
+                    valid = false;
+                    break;
+                }
+                match fs::metadata(state.chunk_path(id, index)).await {
+                    Ok(metadata) if metadata.len() == byte_length as u64 => {}
+                    _ => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if !valid {
+                sqlx::query("UPDATE attachments SET state='deleted' WHERE id=$1")
+                    .bind(id)
+                    .execute(&state.pool)
+                    .await?;
+                let _ = fs::remove_dir_all(state.attachment_dir(id)).await;
+            }
+        }
+
+        Ok(state)
     }
 
     fn attachment_dir(&self, id: Uuid) -> PathBuf {
@@ -726,8 +812,22 @@ async fn upload_chunk(State(state):State<MessagingState>,Path((id,index)):Path<(
     fs::create_dir_all(&dir).await.map_err(|_|ApiError::internal())?;
     let final_path=state.chunk_path(id,index);
     let temp_path=dir.join(format!(".chunk-{index}-{}.tmp",Uuid::new_v4()));
-    fs::write(&temp_path,&body).await.map_err(|_|ApiError::internal())?;
+    let mut temp_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    if temp_file.write_all(&body).await.is_err() || temp_file.sync_all().await.is_err() {
+        drop(temp_file);
+        let _ = fs::remove_file(&temp_path).await;
+        return Err(ApiError::internal());
+    }
+    drop(temp_file);
     if fs::rename(&temp_path,&final_path).await.is_err(){let _=fs::remove_file(&temp_path).await;return Err(ApiError::internal());}
+    if let Ok(directory) = fs::File::open(&dir).await {
+        directory.sync_all().await.map_err(|_| ApiError::internal())?;
+    }
     let inserted=sqlx::query("INSERT INTO attachment_chunks(attachment_id,chunk_index,byte_length,sha256) VALUES($1,$2,$3,$4)")
         .bind(id).bind(index).bind(body.len() as i32).bind(digest).execute(&mut *tx).await;
     if inserted.is_err(){let _=fs::remove_file(&final_path).await;return Err(ApiError::internal());}
