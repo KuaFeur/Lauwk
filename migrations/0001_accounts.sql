@@ -29,3 +29,5 @@ CREATE TABLE auth_rate_limits (
     attempts BIGINT NOT NULL CHECK (attempts > 0),
     CONSTRAINT auth_rate_limits_bucket_length CHECK (octet_length(bucket_hash) = 32)
 );
+
+CREATE INDEX auth_rate_limits_window_started_at_idx ON auth_rate_limits (window_started_at);
