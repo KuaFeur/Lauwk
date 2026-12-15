@@ -60,6 +60,14 @@ The project must make an explicit decision before integrating a complete protoco
 
 Do not silently relicense Lauwk, import AGPL code into the MIT codebase, or write a custom PQXDH/Double/Triple Ratchet to avoid this decision.
 
+## Prototype result
+
+The isolated `crypto-prototype/` crate now passes a CI round-trip test using the draft `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87` suite and the libcrux provider: two independent in-memory clients create a group, add the second member, compare the epoch authenticator, and exchange an encrypted application message.
+
+This verifies that the pinned release-candidate API can execute that two-member pure-PQ flow in the test environment. It does **not** validate browser storage, crash consistency, device pairing, group membership removal, attachment encryption, recovery, interoperability with another implementation, formal conformance or production security. The prototype uses in-memory storage and is not linked into the application.
+
+See [crypto-prototype/README.md](../crypto-prototype/README.md).
+
 ## Client/server separation
 
 - Clients generate and retain identity keys, KEM secret keys, ratchet state, attachment keys and plaintext.
