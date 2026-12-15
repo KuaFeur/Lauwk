@@ -146,3 +146,7 @@ footer{flex-direction:column;align-items:flex-start}
 .ex a:hover{padding-left:.8rem;color:var(--o)}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}.ln>span{transform:none}.js .rv{opacity:1;transform:none}.wd{opacity:1}.cr circle{stroke-dashoffset:0}.ty{display:none}}
+
+
+/* Progressive enhancement fallback previously inline in the landing document. */
+.tabs{display:none}.pn[hidden]{display:flex!important}.cap[hidden]{display:block!important}.pn{animation:none}
