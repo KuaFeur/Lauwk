@@ -81,12 +81,15 @@ mod tests {
             .merge_pending_commit(&alice_provider)
             .expect("merge Alice's add-member commit");
 
-        let welcome = MlsMessageIn::tls_deserialize_exact(
+        let welcome = match MlsMessageIn::tls_deserialize_exact(
             welcome.to_bytes().expect("serialize Welcome"),
         )
         .expect("deserialize Welcome")
-        .into_welcome()
-        .expect("Welcome message");
+        .extract()
+        {
+            MlsMessageBodyIn::Welcome(welcome) => welcome,
+            _ => panic!("expected Welcome message"),
+        };
 
         let join_config = MlsGroupJoinConfig::builder().build();
         let staged = StagedWelcome::new_from_welcome(
