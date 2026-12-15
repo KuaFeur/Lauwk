@@ -60,6 +60,7 @@ mod tests {
 
         let create_config = MlsGroupCreateConfig::builder()
             .ciphersuite(suite)
+            .use_ratchet_tree_extension(true)
             .build();
         let mut alice_group = MlsGroup::new(
             &alice_provider,
@@ -91,7 +92,9 @@ mod tests {
             _ => panic!("expected Welcome message"),
         };
 
-        let join_config = MlsGroupJoinConfig::builder().build();
+        let join_config = MlsGroupJoinConfig::builder()
+            .use_ratchet_tree_extension(true)
+            .build();
         let processed_welcome = ProcessedWelcome::new_from_welcome(
             &bob_provider,
             &join_config,
