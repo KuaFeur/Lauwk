@@ -196,16 +196,17 @@ async fn register(
     .execute(&mut *tx)
     .await;
 
-    if let Err(error) = insert_user {
-        if let sqlx::Error::Database(database_error) = &error {
-            if database_error.code().as_deref() == Some("23505") {
-                return Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    "Impossible de créer un compte avec ces informations.",
-                ));
-            }
+    match insert_user {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(database_error))
+            if database_error.code().as_deref() == Some("23505") =>
+        {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Impossible de créer un compte avec ces informations.",
+            ));
         }
-        return Err(ApiError::internal());
+        Err(_) => return Err(ApiError::internal()),
     }
 
     sqlx::query(
