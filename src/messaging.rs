@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::{
-    path::{Path as FsPath, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 use tokio::{fs, io::AsyncReadExt};
