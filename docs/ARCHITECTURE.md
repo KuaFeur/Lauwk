@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Rust is the committed implementation language. The first deliverable is the web application. Framework, runtime, database and cryptographic protocol selections remain open and must be recorded in architecture decision records (ADRs).
+**Status:** Rust is the committed implementation language. The initial web server is implemented with Axum and Tokio. The container runtime now bundles PostgreSQL 19 and Redis 8.12.2 for upcoming application development. The application schema, precise data ownership, Redis usage and cryptographic protocol remain subject to documented decisions.
 
 ## Product boundaries
 
@@ -11,18 +11,33 @@ Lauwk provides private one-to-one conversations and private groups. Public chann
 - **Phase 1 — Web:** develop, secure and stabilise the complete web experience first.
 - **Phase 2 — Applications:** begin additional applications only after the web version meets agreed stability, security and operational criteria.
 - **Language:** Rust for the web application and future applications. Shared Rust crates should hold domain logic and protocol code where practical.
+- **Web server:** Axum on Tokio for the current Rust service.
+- **Relational storage:** PostgreSQL 19 is bundled in the development/runtime image. The schema, migrations, retention rules and least-privilege application roles must be designed before user data is stored.
+- **Ephemeral/cache services:** Redis 8.12.2 is bundled. Its use for cache, rate limits, ephemeral coordination or queues must be explicitly specified; it must not become an undocumented source of truth.
 - **Browser boundary:** browser-specific code may require WebAssembly and browser APIs. Native Rust code cannot simply be assumed to compile to WASM; dependencies must be checked for target compatibility.
 
-The precise web framework, rendering model (server-side, client-side or hybrid), WASM boundary and future desktop/mobile shell remain undecided.
+The precise web rendering model (server-side, client-side or hybrid), WASM boundary and future desktop/mobile shell remain undecided.
 
 ## Web route layout
 
 The initial web deployment uses one origin with two distinct entry points:
 
 - `/` serves the public landing page and project information.
-- `/app` serves the private messaging web application.
+- `/app` serves the private messaging web application entry point.
 
 The route split is a presentation and navigation boundary, not a security boundary. All application APIs, sessions, websocket connections and private resources must independently enforce authentication and conversation-level authorization. Unauthenticated requests to protected application resources must be rejected even if a user accesses `/app` directly.
+
+## Runtime topology
+
+The current single-container Pelican image runs three separate processes:
+
+- Lauwk's Rust/Axum web server on the configured HTTP port (6410 by default).
+- PostgreSQL 19 bound to `127.0.0.1:5432`.
+- Redis 8.12.2 bound to `127.0.0.1:6379`.
+
+Only the web port is exposed. Database processes run as dedicated unprivileged system users. PostgreSQL and Redis data are stored under `DATA_DIR` (default `/home/container/.lauwk`), which must reside on persistent storage. The entrypoint initializes the stores and supervises process lifecycles.
+
+This bundled topology is a convenience for the initial single-container deployment, not a requirement for the logical architecture. A larger production deployment may split PostgreSQL and Redis into separately managed services with independent resource limits, backup policies, upgrades and network controls. The current landing page does not yet read or write either database.
 
 ## Logical components
 
@@ -32,7 +47,8 @@ flowchart TB
   E --> API[Rust application API]
   API --> AUTH[Identity and device registry]
   API --> MSG[Message routing]
-  API --> META[(Minimal metadata store)]
+  API --> META[(PostgreSQL 19 metadata store)]
+  API --> CACHE[(Redis 8 ephemeral services)]
   API --> OBJ[(Encrypted attachment storage)]
   B <-->|E2EE ciphertext| MSG
   B <-->|Encrypted media path| CALL[Call signalling]
@@ -40,15 +56,16 @@ flowchart TB
   FUTURE[Future Rust applications] -. after web stability .-> API
 ```
 
-This is a logical diagram, not a deployment topology. Message routing must handle ciphertext and routing metadata only; it must not require plaintext access. The browser client and server are distinct trust boundaries even if both are written in Rust.
+This is a logical target diagram, not a statement that these application features are already implemented. Message routing must handle ciphertext and routing metadata only; it must not require plaintext access. The browser client and server are distinct trust boundaries even if both are written in Rust.
 
 ## Proposed separation of responsibilities
 
 - **Web client:** generate and protect device keys, encrypt/decrypt content, enforce local privacy controls and display verified device state. Browser storage limitations and XSS resistance require explicit design.
 - **Edge layer:** TLS termination, request-size limits, connection limits, coarse abuse mitigation and safe HTTP errors.
 - **Rust application/API:** authentication, authorization, validation, device management and rate limiting.
+- **PostgreSQL:** intended relational store for minimal account, device, membership and delivery metadata, subject to schema and retention review. It must not store plaintext message content or client private keys.
+- **Redis:** intended for short-lived cache, quotas, ephemeral coordination or delivery acceleration only after each use is specified. Durable message state must not depend solely on Redis.
 - **Message routing:** deliver opaque encrypted envelopes and manage delivery acknowledgements.
-- **Metadata store:** retain only operational state that has a documented purpose and retention period.
 - **Object storage:** store encrypted blobs; never receive plaintext attachment keys.
 - **Call signalling:** exchange connection setup data. Media encryption and key management require a separately reviewed design.
 - **Operations:** backups, monitoring and incident response with strict access controls and minimised logs.
@@ -65,18 +82,18 @@ This is a logical diagram, not a deployment topology. Message routing must handl
 7. No feature may introduce public discovery or public content surfaces.
 8. Browser-specific code must not expose secrets through unsafe JavaScript interop, logs, URLs or persistent storage.
 9. Future applications must interoperate with the web client through a versioned, documented protocol.
+10. Database credentials, database files and backups must remain private; PostgreSQL and Redis must not be exposed on public interfaces.
 
 ## Decisions still open
 
-- Rust web framework and rendering model.
-- Server runtime and API architecture.
-- WASM boundary and browser cryptography strategy.
-- Database and object-storage implementation.
-- Message queue / delivery architecture.
+- Application schema, migrations, indexing and retention policies.
+- Exact Redis responsibilities and eviction/persistence policy.
+- Whether production deployments should split database services from the app container.
+- Rust web rendering model and WASM boundary.
 - Group protocol and multi-device key model.
+- Message queue / delivery architecture.
 - Call media key management and group-call design.
 - Account recovery and key backup model.
-- Hosting topology, disaster recovery and operational retention.
-- Stability criteria required before starting additional applications.
+- Disaster recovery, backup encryption and operational retention.
 
 These decisions must be recorded with rationale, threat analysis, browser compatibility, dependency audit status and migration implications before implementation.
