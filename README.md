@@ -7,13 +7,13 @@
 **Website:** [https://lauwk.voxy-bot.xyz](https://lauwk.voxy-bot.xyz)
 
 - **/** — public landing page.
-- **/app** — application entry point; currently an explicit development placeholder.
+- **/app** — account registration and login; private messaging is under development.
 
 Lauwk is an open-source, privacy-focused messaging project for private one-to-one conversations and invitation-only groups. It is not a public social network: there are no public feeds, channels or content discovery.
 
 ## Project status
 
-The public landing page and legal-information pages are served by a Rust/Axum application. The messaging product is not yet available. The project is developed web-first; native and desktop clients are planned after the web application is stable.
+The public landing page and legal-information pages are served by Rust/Axum. The initial account foundation (registration, login, logout and sessions) is implemented; private messaging is not yet available. The project is developed web-first; native and desktop clients are planned after the web application is stable.
 
 The project aims for end-to-end encryption by default, strong account and device security, data minimisation, and no advertising or behavioural tracking. These are engineering goals, not claims that those protections are already implemented.
 
@@ -43,13 +43,13 @@ Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a p
 | Route | Purpose | Status |
 | --- | --- | --- |
 | `/` | Public landing page | Available |
-| `/app` | Messaging application entry point | Placeholder |
+| `/app` | Account registration and login | Available (messaging pending) |
 | `/mentions-legales` | Legal notice | Provisional; publisher details must be completed |
 | `/confidentialite` | Privacy information | Provisional; must be finalized before accounts or messaging |
 | `/conditions` | Terms | Provisional; must be finalized before service launch |
 | `/healthz` | Container health check | Available |
 
-The `/app` route is not an authentication boundary. When the application is implemented, every API, session, WebSocket and private resource must enforce authentication and conversation-level authorization independently.
+The `/app` route is a sign-in surface, not an authorization boundary. Every future API, WebSocket and private conversation resource must enforce authentication and conversation-level authorization independently.
 
 ## Development
 
@@ -65,6 +65,7 @@ The standalone Rust development command runs only the web process. For the compl
 
 - [Pelican deployment and database persistence](docs/DEPLOY_PELICAN.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Authentication and account security](docs/AUTHENTICATION.md)
 - [Threat model](docs/THREAT_MODEL.md)
 - [Cryptography requirements](docs/CRYPTOGRAPHY.md)
 - [Privacy design](docs/PRIVACY.md)
