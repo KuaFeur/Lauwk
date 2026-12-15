@@ -26,6 +26,22 @@ The target is a post-quantum asynchronous messaging design based on established 
 
 Signal's PQXDH, ML-KEM Braid and Triple Ratchet specifications are primary design references. The ML-KEM Braid specification describes a sparse continuous key agreement based on standardized ML-KEM and explains how forward secrecy and post-compromise security can be provided to a higher-level ratchet. See the [ML-KEM Braid specification](https://signal.org/docs/specifications/mlkembraid/) and [PQXDH specification](https://signal.org/docs/specifications/pqxdh/).
 
+## Candidate assessment: OpenMLS
+
+OpenMLS is now the leading MIT-compatible candidate for a unified 1:1 and group protocol because MLS supports groups from two members upward, has a Rust implementation, and has an independent SRLabs audit. The May 2026 audit reported eight findings, including one High; seven fixes were merged, while one Low issue was still being addressed in the audit publication. The full report and current upstream remediation state must be reviewed before adoption.
+
+OpenMLS's optional libcrux provider has an experimental X-Wing ciphersuite (`MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`, provisional code point 0x004D). X-Wing combines ML-KEM-768 with X25519 for hybrid confidentiality, but the suite is experimental and lacks an IANA code point. Its authentication signature remains Ed25519, so it is not fully post-quantum authenticated. The standard interoperable OpenMLS suites remain classical.
+
+OpenMLS builds for WebAssembly, but its own platform documentation distinguishes tested native targets from targets that are built but not fully tested. Browser storage, persistent ratchet/group state, secure key erasure and multi-device state synchronization still require a dedicated implementation and review.
+
+**Decision:** evaluate OpenMLS seriously as the MIT-compatible base, but do not integrate its experimental X-Wing suite into a production release or describe the result as fully post-quantum until the suite is standardized/interoperable, post-quantum authentication is addressed, the remaining audit item is resolved, and browser persistence has been validated.
+
+References:
+- [OpenMLS repository and supported suites](https://github.com/openmls/openmls)
+- [OpenMLS post-quantum X-Wing notes](https://blog.openmls.tech/posts/2024-04-11-pq-openmls/)
+- [OpenMLS independent SRLabs audit summary, May 2026](https://blog.phoenixrd.com/openmls-independent-security-audit/)
+- [IETF post-quantum MLS ciphersuite draft](https://datatracker.ietf.org/doc/html/draft-ietf-mls-pq-ciphersuites/)
+
 ## Dependency and licensing assessment
 
 Lauwk is MIT-licensed. Signal's `libsignal` and standalone `spqr` implementation are AGPL-3.0-only. They must not be added as dependencies to this MIT project without an explicit licensing decision and legal review.
