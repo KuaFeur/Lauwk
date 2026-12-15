@@ -10,6 +10,7 @@ use tower_http::{
 };
 
 const LANDING: &str = include_str!("../web/index.html");
+const APP_PLACEHOLDER: &str = include_str!("../web/app.html");
 const CSS: &str = include_str!("../web/styles.css");
 const MOTION: &str = include_str!("../web/motion.js");
 const LOGO: &str = include_str!("../assets/lauwk-logo.svg");
@@ -19,83 +20,38 @@ const LEGAL_NOTICES: &str = include_str!("../web/mentions-legales.html");
 const PRIVACY: &str = include_str!("../web/confidentialite.html");
 const TERMS: &str = include_str!("../web/conditions.html");
 
-async fn landing() -> Html<&'static str> {
-    Html(LANDING)
-}
+async fn landing() -> Html<&'static str> { Html(LANDING) }
+async fn app_placeholder() -> Html<&'static str> { Html(APP_PLACEHOLDER) }
 
 async fn styles() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("text/css; charset=utf-8"),
-        )],
-        CSS,
-    )
+    ([(header::CONTENT_TYPE, header::HeaderValue::from_static("text/css; charset=utf-8"))], CSS)
 }
-
 async fn motion() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("text/javascript; charset=utf-8"),
-        )],
-        MOTION,
-    )
+    ([(header::CONTENT_TYPE, header::HeaderValue::from_static("text/javascript; charset=utf-8"))], MOTION)
 }
-
 async fn logo() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("image/svg+xml"),
-        )],
-        LOGO,
-    )
+    ([(header::CONTENT_TYPE, header::HeaderValue::from_static("image/svg+xml"))], LOGO)
 }
-
 async fn favicon() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(header::CONTENT_TYPE, header::HeaderValue::from_static("image/svg+xml"))],
-        FAVICON,
-    )
+    ([(header::CONTENT_TYPE, header::HeaderValue::from_static("image/svg+xml"))], FAVICON)
 }
-
 async fn legal_css() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("text/css; charset=utf-8"),
-        )],
-        LEGAL_CSS,
-    )
+    ([(header::CONTENT_TYPE, header::HeaderValue::from_static("text/css; charset=utf-8"))], LEGAL_CSS)
 }
-
-async fn legal_notices() -> Html<&'static str> {
-    Html(LEGAL_NOTICES)
-}
-
-async fn privacy() -> Html<&'static str> {
-    Html(PRIVACY)
-}
-
-async fn terms() -> Html<&'static str> {
-    Html(TERMS)
-}
-
-async fn health() -> (StatusCode, &'static str) {
-    (StatusCode::OK, "ok\n")
-}
+async fn legal_notices() -> Html<&'static str> { Html(LEGAL_NOTICES) }
+async fn privacy() -> Html<&'static str> { Html(PRIVACY) }
+async fn terms() -> Html<&'static str> { Html(TERMS) }
+async fn health() -> (StatusCode, &'static str) { (StatusCode::OK, "ok\n") }
 
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            env::var("RUST_LOG").unwrap_or_else(|_| "lauwk=info,tower_http=info".into()),
-        )
+        .with_env_filter(env::var("RUST_LOG").unwrap_or_else(|_| "lauwk=info,tower_http=info".into()))
         .init();
 
     let app = Router::new()
         .route("/", get(landing))
+        .route("/app", get(app_placeholder))
         .route("/assets/styles.css", get(styles))
         .route("/assets/motion.js", get(motion))
         .route("/assets/lauwk-logo.svg", get(logo))
@@ -116,14 +72,9 @@ async fn main() {
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http());
 
-    let port = env::var("PORT")
-        .ok()
-        .and_then(|v| v.parse::<u16>().ok())
-        .unwrap_or(6410);
+    let port = env::var("PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(6410);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .expect("bind listener");
-    tracing::info!(%addr, "Lauwk landing server listening");
+    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind listener");
+    tracing::info!(%addr, "Lauwk web server listening");
     axum::serve(listener, app).await.expect("serve application");
 }
