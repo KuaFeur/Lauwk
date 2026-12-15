@@ -35,23 +35,21 @@ pub struct AuthState {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegisterRequest {
-    email: String,
+    username: String,
     password: String,
-    display_name: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LoginRequest {
-    email: String,
+    username: String,
     password: String,
 }
 
 #[derive(Debug, Serialize)]
 struct PublicUser {
     id: Uuid,
-    email: String,
-    display_name: String,
+    username: String,
 }
 
 #[derive(Serialize)]
@@ -173,14 +171,10 @@ async fn register(
     Json(input): Json<RegisterRequest>,
 ) -> Result<Response, ApiError> {
     require_same_origin(&state, &headers)?;
-    let email = normalize_email(&input.email).ok_or(ApiError::new(
-        StatusCode::BAD_REQUEST,
-        "Adresse e-mail invalide.",
-    ))?;
+    let username = normalize_username(&input.username)?;
     validate_password(&input.password)?;
-    let display_name = validate_display_name(&input.display_name)?;
 
-    enforce_rate_limit(&state, "register", &email, 5).await?;
+    enforce_rate_limit(&state, "register", &username, 5).await?;
 
     let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| {
         ApiError::new(
@@ -204,11 +198,10 @@ async fn register(
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
 
     let insert_user = sqlx::query(
-        "INSERT INTO users (id, email, display_name, password_hash) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)",
     )
     .bind(user_id)
-    .bind(&email)
-    .bind(&display_name)
+    .bind(&username)
     .bind(&password_hash)
     .execute(&mut *tx)
     .await;
@@ -244,8 +237,7 @@ async fn register(
         Json(UserResponse {
             user: PublicUser {
                 id: user_id,
-                email,
-                display_name,
+                username,
             },
         }),
     )
@@ -260,10 +252,7 @@ async fn login(
     Json(input): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
     require_same_origin(&state, &headers)?;
-    let email = normalize_email(&input.email).ok_or(ApiError::new(
-        StatusCode::BAD_REQUEST,
-        "Adresse e-mail invalide.",
-    ))?;
+    let username = normalize_username(&input.username)?;
     if input.password.is_empty() || input.password.len() > PASSWORD_MAX_BYTES {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -271,13 +260,13 @@ async fn login(
         ));
     }
 
-    enforce_rate_limit(&state, "login", &email, 10).await?;
+    enforce_rate_limit(&state, "login", &username, 10).await?;
 
     let row = sqlx::query(
-        "SELECT id, email, display_name, password_hash, disabled_at IS NULL AS enabled \
-         FROM users WHERE email = $1",
+        "SELECT id, username, password_hash, disabled_at IS NULL AS enabled \
+         FROM users WHERE username = $1",
     )
-    .bind(&email)
+    .bind(&username)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal())?;
@@ -291,10 +280,7 @@ async fn login(
             let user = if enabled {
                 Some(PublicUser {
                     id: row.try_get("id").map_err(|_| ApiError::internal())?,
-                    email: row.try_get("email").map_err(|_| ApiError::internal())?,
-                    display_name: row
-                        .try_get("display_name")
-                        .map_err(|_| ApiError::internal())?,
+                    username: row.try_get("username").map_err(|_| ApiError::internal())?,
                 })
             } else {
                 None
@@ -380,7 +366,7 @@ async fn me(State(state): State<AuthState>, headers: HeaderMap) -> Result<Respon
     let token_hash = hash_session_token(token);
 
     let row = sqlx::query(
-        "SELECT u.id, u.email, u.display_name \
+        "SELECT u.id, u.username \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.token_hash = $1 AND s.expires_at > NOW() AND u.disabled_at IS NULL",
     )
@@ -395,10 +381,7 @@ async fn me(State(state): State<AuthState>, headers: HeaderMap) -> Result<Respon
 
     let user = PublicUser {
         id: row.try_get("id").map_err(|_| ApiError::internal())?,
-        email: row.try_get("email").map_err(|_| ApiError::internal())?,
-        display_name: row
-            .try_get("display_name")
-            .map_err(|_| ApiError::internal())?,
+        username: row.try_get("username").map_err(|_| ApiError::internal())?,
     };
 
     let mut response = (StatusCode::OK, Json(UserResponse { user })).into_response();
@@ -467,45 +450,22 @@ async fn enforce_rate_limit(
     Ok(())
 }
 
-fn normalize_email(value: &str) -> Option<String> {
-    let email = value.trim();
-    if email.is_empty() || email.len() > 254 || !email.is_ascii() {
-        return None;
-    }
-    let (local, domain) = email.split_once('@')?;
-    if local.is_empty()
-        || local.len() > 64
-        || domain.is_empty()
-        || !domain.contains('.')
-        || email.matches('@').count() != 1
-        || local.starts_with('.')
-        || local.ends_with('.')
-        || local.contains("..")
-        || local
+fn normalize_username(value: &str) -> Result<String, ApiError> {
+    let username = value.trim();
+    let valid = (3..=24).contains(&username.len())
+        && username.is_ascii()
+        && username
             .bytes()
-            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
-        || domain
-            .bytes()
-            .any(|b| !(b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
-        || domain.starts_with('.')
-        || domain.ends_with('.')
-        || domain.contains("..")
-    {
-        return None;
-    }
-    Some(email.to_ascii_lowercase())
-}
-
-fn validate_display_name(value: &str) -> Result<String, ApiError> {
-    let name = value.trim();
-    let count = name.chars().count();
-    if !(2..=40).contains(&count) || name.chars().any(char::is_control) {
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        && username.as_bytes()[0].is_ascii_alphanumeric()
+        && username.as_bytes()[username.len() - 1].is_ascii_alphanumeric();
+    if !valid {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "Le nom affiché doit contenir entre 2 et 40 caractères.",
+            "Le pseudonyme doit contenir 3 à 24 caractères : lettres, chiffres, point, tiret ou tiret bas.",
         ));
     }
-    Ok(name.to_owned())
+    Ok(username.to_ascii_lowercase())
 }
 
 fn validate_password(password: &str) -> Result<(), ApiError> {
@@ -582,22 +542,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn email_is_normalized_and_bounded() {
-        assert_eq!(
-            normalize_email("  Alice.Example@Example.COM "),
-            Some("alice.example@example.com".to_owned())
-        );
-        assert!(normalize_email("a@example").is_none());
-        assert!(normalize_email("a@@example.com").is_none());
-        assert!(normalize_email("a b@example.com").is_none());
-        assert!(normalize_email("' OR 1=1 --").is_none());
-    }
-
-    #[test]
-    fn display_name_rejects_control_characters() {
-        assert!(validate_display_name("Alice").is_ok());
-        assert!(validate_display_name("A").is_err());
-        assert!(validate_display_name("Alice\nAdmin").is_err());
+    fn usernames_are_normalized_and_bounded() {
+        assert_eq!(normalize_username("  Alice_01 ").unwrap(), "alice_01");
+        assert!(normalize_username("ab").is_err());
+        assert!(normalize_username("a b").is_err());
+        assert!(normalize_username("' OR 1=1 --").is_err());
+        assert!(normalize_username("étoile").is_err());
+        assert!(normalize_username(".alice").is_err());
     }
 
     #[test]
