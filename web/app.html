@@ -5,27 +5,85 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#062D2B">
   <meta name="robots" content="noindex, nofollow">
-  <title>Lauwk — Application en préparation</title>
+  <title>Lauwk — Espace privé</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <style>
-    *{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:2rem;background:#062D2B;color:#F8F4EA;font:400 16px/1.6 Sora,system-ui,sans-serif}
-    main{width:min(100%,680px);padding:clamp(2rem,7vw,5rem);border:1px solid rgba(248,244,234,.18);border-radius:28px}
-    img{width:64px;height:64px}p.kicker{margin:2.5rem 0 1rem;font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:#A9C1B0}
-    h1{margin:0;font-size:clamp(2.6rem,9vw,5.8rem);line-height:.98;letter-spacing:-.06em}p.copy{max-width:38rem;margin:1.5rem 0 2rem;color:rgba(248,244,234,.76)}
-    a{display:inline-flex;align-items:center;min-height:48px;padding:.7rem 1.25rem;border-radius:999px;background:#F8F4EA;color:#062D2B;text-decoration:none;font-weight:600}
-    a:focus-visible{outline:3px solid #F5A21A;outline-offset:4px}
-  </style>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/app.js" defer></script>
 </head>
 <body>
-  <main>
-    <a href="/" aria-label="Retour à l’accueil Lauwk"><img src="/assets/lauwk-logo.svg" alt="Lauwk"></a>
-    <p class="kicker">Lauwk / Application privée</p>
-    <h1>Le cercle n’est pas encore ouvert.</h1>
-    <p class="copy">L’application de messagerie est en cours de développement. Aucun compte ni aucune conversation ne sont disponibles pour le moment. Nous ouvrirons l’accès lorsque les fonctionnalités essentielles auront été implémentées et vérifiées.</p>
-    <a href="/">Retour au site</a>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Lauwk, accueil"><img src="/assets/lauwk-logo.svg" alt="Lauwk"></a>
+      <span class="top-note">MESSAGERIE PRIVÉE</span>
+    </header>
+
+    <section class="auth-layout" id="auth-view" aria-labelledby="page-title">
+      <div class="intro">
+        <p class="eyebrow">VOTRE ESPACE PERSONNEL</p>
+        <h1 id="page-title">Les échanges<br>restent privés.</h1>
+        <p class="intro-copy">Connectez-vous pour retrouver votre espace Lauwk, ou créez votre compte pour commencer.</p>
+        <div class="privacy-note">
+          <span class="privacy-mark" aria-hidden="true"></span>
+          <span>Un compte. Un espace. Aucune publication publique.</span>
+        </div>
+      </div>
+
+      <section class="auth-card" aria-label="Authentification">
+        <div class="tabs" role="tablist" aria-label="Choisir une action">
+          <button class="tab is-active" id="login-tab" type="button" role="tab" aria-selected="true" aria-controls="login-panel">Connexion</button>
+          <button class="tab" id="register-tab" type="button" role="tab" aria-selected="false" aria-controls="register-panel">Inscription</button>
+        </div>
+
+        <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+
+        <form id="login-panel" class="auth-form" autocomplete="on">
+          <div class="form-heading">
+            <h2>Bon retour.</h2>
+            <p>Accédez à votre compte Lauwk.</p>
+          </div>
+          <label for="login-email">Adresse e-mail</label>
+          <input id="login-email" name="email" type="email" autocomplete="username" maxlength="254" required placeholder="vous@exemple.fr">
+          <label for="login-password">Mot de passe</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required placeholder="Votre mot de passe">
+          <button class="submit" type="submit">Se connecter <span aria-hidden="true">→</span></button>
+        </form>
+
+        <form id="register-panel" class="auth-form" autocomplete="on" hidden>
+          <div class="form-heading">
+            <h2>Créer votre compte.</h2>
+            <p>Quelques informations suffisent pour commencer.</p>
+          </div>
+          <label for="register-name">Nom affiché</label>
+          <input id="register-name" name="display_name" type="text" autocomplete="name" minlength="2" maxlength="40" required placeholder="Votre nom">
+          <label for="register-email">Adresse e-mail</label>
+          <input id="register-email" name="email" type="email" autocomplete="email" maxlength="254" required placeholder="vous@exemple.fr">
+          <label for="register-password">Mot de passe</label>
+          <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required placeholder="12 caractères minimum">
+          <p class="hint">Utilisez au moins 12 caractères. Ne réutilisez pas un mot de passe déjà utilisé ailleurs.</p>
+          <button class="submit" type="submit">Créer mon compte <span aria-hidden="true">→</span></button>
+        </form>
+
+        <div id="account-panel" class="account-panel" hidden>
+          <div class="account-mark" aria-hidden="true">L</div>
+          <div class="form-heading">
+            <h2>Votre espace est prêt.</h2>
+            <p>Vous êtes connecté à Lauwk.</p>
+          </div>
+          <dl class="account-details">
+            <div><dt>Nom affiché</dt><dd id="account-name"></dd></div>
+            <div><dt>Adresse e-mail</dt><dd id="account-email"></dd></div>
+          </dl>
+          <button class="submit secondary" id="logout-button" type="button">Se déconnecter</button>
+          <p class="hint">Les conversations privées seront disponibles dans une prochaine étape.</p>
+        </div>
+        <p class="legal">En continuant, vous acceptez nos <a href="/conditions">conditions d’utilisation</a> et notre <a href="/confidentialite">politique de confidentialité</a>.</p>
+      </section>
+    </section>
+
+    <footer><span>© Lauwk</span><a href="/">Retour au site</a></footer>
   </main>
 </body>
 </html>
