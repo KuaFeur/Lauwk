@@ -68,11 +68,21 @@ struct ErrorResponse {
 struct ApiError {
     status: StatusCode,
     message: &'static str,
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
     fn new(status: StatusCode, message: &'static str) -> Self {
-        Self { status, message }
+        Self {
+            status,
+            message,
+            retry_after: None,
+        }
+    }
+
+    fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
     }
 
     fn internal() -> Self {
@@ -95,6 +105,12 @@ impl IntoResponse for ApiError {
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if let Some(seconds) = self.retry_after {
+            response.headers_mut().insert(
+                axum::http::HeaderName::from_static("retry-after"),
+                HeaderValue::from_str(&seconds.to_string()).expect("numeric Retry-After is valid"),
+            );
+        }
         response
     }
 }
@@ -171,6 +187,7 @@ async fn register(
             StatusCode::TOO_MANY_REQUESTS,
             "Service momentanément occupé. Réessaie dans un instant.",
         )
+        .with_retry_after(2)
     })?;
     let password = input.password;
     let password_hash = tokio::task::spawn_blocking(move || {
@@ -443,7 +460,8 @@ async fn enforce_rate_limit(
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "Trop de tentatives. Réessaie dans quinze minutes.",
-        ));
+        )
+        .with_retry_after(900));
     }
     Ok(())
 }
