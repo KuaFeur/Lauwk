@@ -70,7 +70,7 @@
     },
     {
       "name": "PostgreSQL password",
-      "description": "Optional initial password. If empty, a random password is generated and persisted in the data volume. Use 16-128 URL-safe characters.",
+      "description": "Optional password for the restricted application database role. If empty, a random password is generated and persisted in the data volume. The separate PostgreSQL administrator credential is always generated independently. Use 16-128 URL-safe characters.",
       "env_variable": "POSTGRES_PASSWORD",
       "default_value": "",
       "user_viewable": false,
