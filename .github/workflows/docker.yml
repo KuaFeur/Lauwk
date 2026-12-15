@@ -3,8 +3,21 @@ name: Build and publish Lauwk image
 on:
   push:
     branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "src/**"
+      - "web/**"
+      - "assets/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/docker.yml"
     tags: ["v*"]
   workflow_dispatch:
+
+concurrency:
+  group: lauwk-docker-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
