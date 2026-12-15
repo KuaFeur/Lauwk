@@ -30,11 +30,12 @@ Both database stores live under `DATA_DIR`, defaulting to `/home/container/.lauw
 
 - `postgres/` — PostgreSQL cluster.
 - `redis/` — Redis append-only persistence.
-- `.postgres_password` — generated PostgreSQL password when no password is supplied.
+- `.postgres_password` — application-role password.
+- `.postgres_superuser_password` — separate PostgreSQL administrator password.
 
 Keep this directory on Pelican's persistent server volume. Do not delete it when updating or recreating the container. Back it up before upgrades or manual database operations.
 
-On first startup, PostgreSQL creates the configured `POSTGRES_USER` and `POSTGRES_DB`. If `POSTGRES_PASSWORD` is empty, the entrypoint generates a random URL-safe password and saves it in the persistent data directory. On subsequent starts, the saved password is reused. Changing the environment variable after initialization does not rotate the PostgreSQL role password; perform an explicit SQL password rotation and update the persisted secret together.
+On first startup, PostgreSQL creates the configured `POSTGRES_USER` and `POSTGRES_DB`. If `POSTGRES_PASSWORD` is empty, the entrypoint generates a random URL-safe password for the restricted application role. It separately generates a PostgreSQL administrator password. Both are stored in root-only files in the persistent data directory and reused on later starts. The app role owns its database but is not a superuser and cannot create roles or databases. The administrator credential is not passed to the Lauwk process. Changing `POSTGRES_PASSWORD` after initialization does not rotate the role password; perform an explicit SQL password rotation and update the persisted secret together.
 
 The entrypoint starts PostgreSQL and Redis, waits for both readiness checks, then starts Lauwk. Each process runs as its own unprivileged system user. The container init process supervises the three processes and stops the remaining services if one exits.
 
