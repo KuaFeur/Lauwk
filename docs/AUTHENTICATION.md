@@ -2,7 +2,7 @@
 
 ## Current scope
 
-The initial implementation supports pseudonym/password registration, login, current-session lookup and logout. It does not yet implement messaging, password reset, MFA/passkeys, device management or account deletion. Lauwk does not request, store or use email addresses for accounts.
+The account layer supports pseudonym/password registration, login, current-session lookup and logout. The messaging layer adds registered devices and binds each messaging session to one active device. Password reset, MFA/passkeys, authenticated QR pairing, device-to-device transfer and account deletion are not yet implemented. Lauwk does not request, store or use email addresses for accounts.
 
 ## HTTP API
 
@@ -21,7 +21,7 @@ Registration and login both accept username and password. Pseudonyms are normali
 
 The embedded SQLx migration creates:
 - users: account identifier, unique normalized pseudonym, Argon2id verifier and account disable timestamp.
-- sessions: account reference, SHA-256 digest of the opaque session token, creation and expiry timestamps.
+- sessions: account reference, SHA-256 digest of the opaque session token, optional device binding, creation and expiry timestamps.
 - auth_rate_limits: hashed action/pseudonym buckets and a 15-minute attempt window.
 
 All untrusted values are passed using SQLx .bind() parameters. SQL text is static. Do not interpolate account input into SQL, and do not use user-controlled table or column identifiers.
@@ -34,14 +34,14 @@ A session token is generated from 32 bytes of operating-system randomness and en
 
 ## CSRF and abuse controls
 
-POST endpoints require an exact Origin match against PUBLIC_ORIGIN. The cookie is SameSite=Lax. Authentication attempts are rate-limited per normalized pseudonym and action: five registrations or ten login attempts per 15-minute window. A process-local semaphore bounds concurrent password hashing.
+POST endpoints require an exact Origin match against PUBLIC_ORIGIN. The cookie is SameSite=Lax. Authentication attempts are rate-limited per normalized pseudonym and action: five registrations or ten login attempts per 15-minute window. A process-local semaphore bounds concurrent password hashing. A successful login starts an unbound session. The client must register a device through `POST /api/devices`; this binds that session to the new device. All messaging API routes require a session bound to an active device. Revoking a device expires every session bound to it. Each browser/app session is bound to one device; secure QR-based pairing is future work.
 
 The pseudonym-based limiter does not replace edge-level IP/network abuse protection. The deployment must use HTTPS and keep COOKIE_SECURE=true.
 
 ## Outstanding work before public launch
 
 - Design secure password recovery and account deletion.
-- Add MFA/passkeys and account/session management.
+- Add MFA/passkeys, secure QR-based device pairing and account/session management.
 - Add edge-level network throttling and abuse monitoring.
 - Add database-backed integration tests, migration/restore tests and an independent security review.
 - Complete privacy/legal notices for the actual account data collected and retention periods.
