@@ -136,7 +136,6 @@ jobs:
           payload="$(jq -cn --arg id "$device_id" --arg bundle "$bundle" '{id:$id,label:"CI device",protocol_version:1,bundle:$bundle}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/device.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/devices --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
-          curl --fail --silent --show-error "http://127.0.0.1:6410/api/users/$user1/devices" --header "$auth2" | jq -e --arg device "$device_id" 'any(.[]; .device_id == $device)'
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth2")"
           test "$status" = "403"
           device2="$(uuidgen | tr '[:upper:]' '[:lower:]')"
@@ -144,6 +143,7 @@ jobs:
           payload="$(jq -cn --arg id "$device2" --arg bundle "$bundle2" '{id:$id,label:"CI peer device",protocol_version:1,bundle:$bundle}')"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/devices --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/users/$user1/devices" --header "$auth2" | jq -e --arg device "$device_id" 'any(.[]; .device_id == $device)'
           payload="$(jq -cn --arg username "$user2" '{username:$username}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
