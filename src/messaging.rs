@@ -88,6 +88,9 @@ struct NewDeviceRequest { id: Uuid, label: String, protocol_version: i16, bundle
 #[derive(Serialize)]
 struct DeviceItem { id: Uuid, label: String, protocol_version: i16, bundle: String, created_at: String, last_seen_at: String }
 
+#[derive(Serialize)]
+struct PublicDeviceBundle { device_id: Uuid, protocol_version: i16, bundle: String, published_at: String }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewMessageRequest {
@@ -191,6 +194,7 @@ pub fn router(state: MessagingState) -> Router {
     Router::new()
         .route("/devices", get(list_devices).post(create_device))
         .route("/devices/:id", delete(revoke_device))
+        .route("/users/:username/devices", get(list_user_device_bundles))
         .route("/conversations", get(list_conversations))
         .route("/conversations/direct", post(create_direct))
         .route("/conversations/group", post(create_group))
@@ -255,6 +259,39 @@ async fn require_device(state: &MessagingState, user_id: Uuid, device_id: Uuid) 
     if exists { Ok(()) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "Appareil invalide ou révoqué.")) }
 }
 
+
+async fn list_user_device_bundles(
+    State(state): State<MessagingState>,
+    Path(username): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<PublicDeviceBundle>>, ApiError> {
+    let _requester = current_user(&state, &headers).await?;
+    let normalized = username.trim().to_ascii_lowercase();
+    if !(3..=24).contains(&normalized.len())
+        || !normalized.is_ascii()
+        || !normalized.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Pseudonyme invalide."));
+    }
+    let rows = sqlx::query(
+        "SELECT d.id,b.protocol_version,b.bundle,b.published_at::text AS published_at \
+         FROM devices d JOIN device_key_bundles b ON b.device_id=d.id \
+         JOIN users u ON u.id=d.user_id \
+         WHERE u.username=$1 AND u.disabled_at IS NULL AND d.revoked_at IS NULL \
+         AND (b.expires_at IS NULL OR b.expires_at>NOW()) ORDER BY d.created_at"
+    )
+    .bind(normalized)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let bundles = rows.into_iter().map(|row| Ok(PublicDeviceBundle {
+        device_id: row.try_get("id").map_err(|_| ApiError::internal())?,
+        protocol_version: row.try_get("protocol_version").map_err(|_| ApiError::internal())?,
+        bundle: URL_SAFE_NO_PAD.encode(row.try_get::<Vec<u8>, _>("bundle").map_err(|_| ApiError::internal())?),
+        published_at: row.try_get("published_at").map_err(|_| ApiError::internal())?,
+    })).collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(Json(bundles))
+}
 
 async fn list_devices(State(state):State<MessagingState>,headers:HeaderMap)->Result<Json<Vec<DeviceItem>>,ApiError>{
     let user_id=current_user(&state,&headers).await?;
@@ -554,6 +591,12 @@ async fn create_upload(State(state):State<MessagingState>,headers:HeaderMap,Json
     require_device(&state,user_id,input.device_id).await?;
     if !(1..=MAX_ATTACHMENT).contains(&input.size_bytes){return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Un fichier doit peser entre 1 octet et 500 Mo."));}
     let digest=decode_sha256(&input.sha256)?;
+    let expired: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM attachments WHERE state='uploading' AND expires_at<=NOW() RETURNING id"
+    ).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    for expired_id in expired {
+        let _ = fs::remove_dir_all(state.attachment_dir(expired_id)).await;
+    }
     let active:i64=sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE sender_user_id=$1 AND state='uploading' AND expires_at>NOW()")
         .bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if active>=5{return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS,"Cinq transferts simultanés maximum."));}
