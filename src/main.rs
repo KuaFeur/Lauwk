@@ -1,17 +1,22 @@
+mod auth;
+
 use axum::{
     Router,
     http::{HeaderName, HeaderValue, StatusCode, header},
     response::Html,
     routing::get,
 };
+use sqlx::postgres::PgPoolOptions;
 use std::{env, net::SocketAddr};
 use tower_http::{
     compression::CompressionLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer,
 };
 
 const LANDING: &str = include_str!("../web/index.html");
-const APP_PLACEHOLDER: &str = include_str!("../web/app.html");
+const APP: &str = include_str!("../web/app.html");
 const CSS: &str = include_str!("../web/styles.css");
+const APP_CSS: &str = include_str!("../web/app.css");
+const APP_JS: &str = include_str!("../web/app.js");
 const MOTION: &str = include_str!("../web/motion.js");
 const LOGO: &str = include_str!("../assets/lauwk-logo.svg");
 const FAVICON: &str = include_str!("../assets/favicon.svg");
@@ -24,58 +29,36 @@ async fn landing() -> Html<&'static str> {
     Html(LANDING)
 }
 
-async fn app_placeholder() -> Html<&'static str> {
-    Html(APP_PLACEHOLDER)
+async fn app_page() -> Html<&'static str> {
+    Html(APP)
 }
 
 async fn styles() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("text/css; charset=utf-8"),
-        )],
-        CSS,
-    )
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))], CSS)
+}
+
+async fn app_styles() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))], APP_CSS)
+}
+
+async fn app_script() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"))], APP_JS)
 }
 
 async fn motion() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("text/javascript; charset=utf-8"),
-        )],
-        MOTION,
-    )
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"))], MOTION)
 }
 
 async fn logo() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("image/svg+xml"),
-        )],
-        LOGO,
-    )
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))], LOGO)
 }
 
 async fn favicon() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("image/svg+xml"),
-        )],
-        FAVICON,
-    )
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))], FAVICON)
 }
 
 async fn legal_css() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    (
-        [(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("text/css; charset=utf-8"),
-        )],
-        LEGAL_CSS,
-    )
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))], LEGAL_CSS)
 }
 
 async fn legal_notices() -> Html<&'static str> {
@@ -97,15 +80,31 @@ async fn health() -> (StatusCode, &'static str) {
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            env::var("RUST_LOG").unwrap_or_else(|_| "lauwk=info,tower_http=info".into()),
-        )
+        .with_env_filter(env::var("RUST_LOG").unwrap_or_else(|_| "lauwk=info,tower_http=info".into()))
         .init();
+
+    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set by the runtime");
+    let pool = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(&database_url)
+        .await
+        .expect("connect to PostgreSQL");
+
+    let public_origin = env::var("PUBLIC_ORIGIN")
+        .unwrap_or_else(|_| "https://lauwk.voxy-bot.xyz".to_owned());
+    let secure_cookie = env::var("COOKIE_SECURE")
+        .map(|value| !value.eq_ignore_ascii_case("false"))
+        .unwrap_or(true);
+    let auth_state = auth::initialize(pool, public_origin, secure_cookie)
+        .await
+        .expect("initialize authentication schema");
 
     let app = Router::new()
         .route("/", get(landing))
-        .route("/app", get(app_placeholder))
+        .route("/app", get(app_page))
         .route("/assets/styles.css", get(styles))
+        .route("/assets/app.css", get(app_styles))
+        .route("/assets/app.js", get(app_script))
         .route("/assets/motion.js", get(motion))
         .route("/assets/lauwk-logo.svg", get(logo))
         .route("/favicon.svg", get(favicon))
@@ -114,6 +113,7 @@ async fn main() {
         .route("/confidentialite", get(privacy))
         .route("/conditions", get(terms))
         .route("/healthz", get(health))
+        .nest("/api/auth", auth::router(auth_state))
         .layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static("x-content-type-options"),
             HeaderValue::from_static("nosniff"),
@@ -122,17 +122,19 @@ async fn main() {
             HeaderName::from_static("referrer-policy"),
             HeaderValue::from_static("strict-origin-when-cross-origin"),
         ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            HeaderName::from_static("content-security-policy"),
+            HeaderValue::from_static("default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'"),
+        ))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http());
 
     let port = env::var("PORT")
         .ok()
-        .and_then(|v| v.parse::<u16>().ok())
+        .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(6410);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .expect("bind listener");
+    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind listener");
     tracing::info!(%addr, "Lauwk web server listening");
     axum::serve(listener, app).await.expect("serve application");
 }
