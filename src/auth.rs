@@ -309,6 +309,7 @@ async fn login(
             StatusCode::TOO_MANY_REQUESTS,
             "Service momentanément occupé. Réessaie dans un instant.",
         )
+        .with_retry_after(2)
     })?;
     let password = input.password;
     let valid = tokio::task::spawn_blocking(move || {
