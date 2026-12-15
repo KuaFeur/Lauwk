@@ -33,9 +33,7 @@ RUN apt-get update \
     && echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends "postgresql-${POSTGRES_MAJOR}" "postgresql-client-${POSTGRES_MAJOR}" libssl3 \
-    && groupadd --system --gid 10001 lauwk \
-    && useradd --system --uid 10001 --gid lauwk --no-create-home --shell /usr/sbin/nologin lauwk \
-    && useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin redis \
+    && useradd --create-home --home-dir /home/container --shell /bin/bash container \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=app-builder /build/target/release/lauwk /usr/local/bin/lauwk
@@ -45,7 +43,7 @@ COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY scripts/healthcheck.sh /usr/local/bin/healthcheck.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh \
     && mkdir -p /home/container/.lauwk \
-    && chown root:root /home/container \
+    && chown -R container:container /home/container \
     && chmod 0755 /home/container
 
 ENV PORT=6410 \
@@ -55,6 +53,8 @@ ENV PORT=6410 \
     REDIS_PORT=6379 \
     DATA_DIR=/home/container/.lauwk \
     RUST_LOG=lauwk=info,tower_http=info
+ENV USER=container HOME=/home/container
+USER container
 WORKDIR /home/container
 EXPOSE 6410
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["/usr/local/bin/healthcheck.sh"]
