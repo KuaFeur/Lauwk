@@ -17,6 +17,18 @@ The public landing page and legal-information pages are served by a Rust/Axum ap
 
 The project aims for end-to-end encryption by default, strong account and device security, data minimisation, and no advertising or behavioural tracking. These are engineering goals, not claims that those protections are already implemented.
 
+## Runtime stack
+
+The published Docker image bundles the following processes:
+
+- Lauwk web server (Rust/Axum), listening on `PORT` (default `6410`).
+- PostgreSQL **19**, listening only on `127.0.0.1:5432`.
+- Redis **8.12.2**, listening only on `127.0.0.1:6379`.
+
+PostgreSQL and Redis are private to the container and are not exposed as Docker ports. The entrypoint initializes both stores on first start, waits for readiness, and supervises all three processes. The application receives `DATABASE_URL` and `REDIS_URL` for future development. The current landing page does not yet use either database.
+
+Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a persistent volume when running the image outside Pelican. PostgreSQL credentials are generated on first start if `POSTGRES_PASSWORD` is unset; the generated secret is stored in the data directory and reused on later starts.
+
 ## Principles
 
 - Private conversations and private groups only.
@@ -47,10 +59,11 @@ Requirements: Rust stable with edition 2024 support.
 cargo run
 ```
 
-The server listens on `0.0.0.0:6410` by default. Override the port with `PORT`.
+The standalone Rust development command runs only the web process. For the complete bundled runtime, build and run the Docker image.
 
 ## Documentation
 
+- [Pelican deployment and database persistence](docs/DEPLOY_PELICAN.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model](docs/THREAT_MODEL.md)
 - [Cryptography requirements](docs/CRYPTOGRAPHY.md)
