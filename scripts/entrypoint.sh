@@ -147,6 +147,17 @@ admin_psql() {
     -v ON_ERROR_STOP=1 "$@"
 }
 
+if [[ "$LEGACY_CLUSTER" == "0" && "$ADMIN_USER" == "postgres" ]]; then
+  if ! PGPASSWORD="$ADMIN_PASSWORD" gosu postgres psql \
+    -h 127.0.0.1 -p "$POSTGRES_PORT" -U postgres -d postgres \
+    -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'postgres'" | grep -q 1; then
+    # Recover an interrupted migration from the former application-superuser layout.
+    ADMIN_USER="$POSTGRES_USER"
+    ADMIN_PASSWORD="$POSTGRES_PASSWORD"
+    LEGACY_CLUSTER=1
+  fi
+fi
+
 if [[ "$LEGACY_CLUSTER" == "1" ]]; then
   if admin_psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'postgres'" | grep -q 1; then
     admin_psql -c "ALTER ROLE postgres WITH LOGIN SUPERUSER PASSWORD '$POSTGRES_SUPERUSER_PASSWORD'"
