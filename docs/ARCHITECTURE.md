@@ -15,6 +15,15 @@ Lauwk provides private one-to-one conversations and private groups. Public chann
 
 The precise web framework, rendering model (server-side, client-side or hybrid), WASM boundary and future desktop/mobile shell remain undecided.
 
+## Web route layout
+
+The initial web deployment uses one origin with two distinct entry points:
+
+- `/` serves the public landing page and project information.
+- `/app` serves the private messaging web application.
+
+The route split is a presentation and navigation boundary, not a security boundary. All application APIs, sessions, websocket connections and private resources must independently enforce authentication and conversation-level authorization. Unauthenticated requests to protected application resources must be rejected even if a user accesses `/app` directly.
+
 ## Logical components
 
 ```mermaid
