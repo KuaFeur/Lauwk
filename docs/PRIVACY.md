@@ -16,7 +16,7 @@
 
 The Docker image includes PostgreSQL 19 and Redis 8.12.2 to prepare for application development. Both services listen only on the container loopback interface and are not exposed as public ports. The current landing-page service does not yet create accounts, store messages or use either database for user data.
 
-PostgreSQL and Redis files persist under `DATA_DIR` (default `/home/container/.lauwk`). When no PostgreSQL password is configured, the entrypoint generates one and stores it in `.postgres_password` in that directory. Treat this directory and every backup of it as sensitive operational data. Restrict host access and use encrypted storage/backups where appropriate. This initial setup does not itself provide encryption at rest.
+PostgreSQL and Redis files persist under `DATA_DIR` (default `/home/container/.lauwk`). The entrypoint generates separate credentials for the restricted application role and PostgreSQL administrator, storing them in `.postgres_password` and `.postgres_superuser_password`. Treat this directory and every backup of it as sensitive operational data. Restrict host access and use encrypted storage/backups where appropriate. This initial setup does not itself provide encryption at rest.
 
 ## Data categories to assess
 
