@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Rust is the committed implementation language. The initial web server is implemented with Axum and Tokio. The container runtime now bundles PostgreSQL 19 and Redis 8.12.2 for upcoming application development. The initial account schema and session lifecycle are implemented with SQLx migrations. Messaging data ownership, Redis usage and the cryptographic protocol remain subject to documented decisions.
+**Status:** Rust is the committed implementation language. The initial web server is implemented with Axum and Tokio. The container runtime now bundles PostgreSQL 19 and Redis 8.12.2 for upcoming application development. The account/session lifecycle and initial private-messaging transport schema/API are implemented with SQLx migrations. Client cryptography, messaging UI, retention/backup operations, Redis usage and the final protocol remain open.
 
 ## Product boundaries
 
@@ -12,7 +12,7 @@ Lauwk provides private one-to-one conversations and private groups. Public chann
 - **Phase 2 — Applications:** begin additional applications only after the web version meets agreed stability, security and operational criteria.
 - **Language:** Rust for the web application and future applications. Shared Rust crates should hold domain logic and protocol code where practical.
 - **Web server:** Axum on Tokio for the current Rust service.
-- **Relational storage:** PostgreSQL 19 is bundled in the development/runtime image. SQLx migrations define account, session and authentication-rate-limit tables. All untrusted SQL values are bound as query parameters. Messaging schema, retention rules and least-privilege application roles still require separate design.
+- **Relational storage:** PostgreSQL 19 is bundled in the development/runtime image. SQLx migrations define accounts, sessions, rate limits, devices, conversations, message envelopes, reactions and chunked attachments. All untrusted SQL values are bound as query parameters. Attachment chunks are stored under the persistent data directory; backup/restore consistency and long-term retention still require operational design.
 - **Ephemeral/cache services:** Redis 8.12.2 is bundled. Its use for cache, rate limits, ephemeral coordination or queues must be explicitly specified; it must not become an undocumented source of truth.
 - **Browser boundary:** browser-specific code may require WebAssembly and browser APIs. Native Rust code cannot simply be assumed to compile to WASM; dependencies must be checked for target compatibility.
 
@@ -37,7 +37,7 @@ The current single-container Pelican image runs three separate processes:
 
 Only the web port is exposed. The bundled processes run as the unprivileged Pelican container user; PostgreSQL and Redis bind only to loopback. PostgreSQL and Redis data are stored under `DATA_DIR` (default `/home/container/.lauwk`), which must reside on persistent storage. The entrypoint initializes the stores and supervises process lifecycles.
 
-This bundled topology is a convenience for the initial single-container deployment, not a requirement for the logical architecture. A larger production deployment may split PostgreSQL and Redis into separately managed services with independent resource limits, backup policies, upgrades and network controls. The account API uses PostgreSQL for accounts, sessions and rate-limit buckets. Redis remains unused by the application.
+This bundled topology is a convenience for the initial single-container deployment, not a requirement for the logical architecture. A larger production deployment may split PostgreSQL and Redis into separately managed services with independent resource limits, backup policies, upgrades and network controls. The account and messaging APIs use PostgreSQL for accounts, sessions, rate limits, device bundles, memberships, envelopes and attachment metadata. Redis remains unused by the application.
 
 ## Logical components
 
@@ -56,16 +56,16 @@ flowchart TB
   FUTURE[Future Rust applications] -. after web stability .-> API
 ```
 
-This is a logical target diagram, not a statement that these application features are already implemented. Message routing must handle ciphertext and routing metadata only; it must not require plaintext access. The browser client and server are distinct trust boundaries even if both are written in Rust.
+This is a logical target diagram, not a statement that every component is implemented. The current server API stores opaque envelopes and attachment chunks but cannot verify that clients encrypted them. Client cryptography and the user-facing messaging UI are still absent. The browser client and server are distinct trust boundaries even if both are written in Rust.
 
 ## Proposed separation of responsibilities
 
 - **Web client:** generate and protect device keys, encrypt/decrypt content, enforce local privacy controls and display verified device state. Browser storage limitations and XSS resistance require explicit design.
 - **Edge layer:** TLS termination, request-size limits, connection limits, coarse abuse mitigation and safe HTTP errors.
-- **Rust application/API:** authentication, authorization, validation, device management and rate limiting.
+- **Rust application/API:** authentication, authorization, validation, device registry, conversation routing, message mutations, reactions and chunked attachment transfer.
 - **PostgreSQL:** intended relational store for minimal account, device, membership and delivery metadata, subject to schema and retention review. It must not store plaintext message content or client private keys.
 - **Redis:** intended for short-lived cache, quotas, ephemeral coordination or delivery acceleration only after each use is specified. Durable message state must not depend solely on Redis.
-- **Message routing:** deliver opaque encrypted envelopes and manage delivery acknowledgements.
+- **Message routing:** the initial API stores and returns opaque envelopes and enforces conversation/device authorization. Real-time delivery and acknowledgements remain future work.
 - **Object storage:** store encrypted blobs; never receive plaintext attachment keys.
 - **Call signalling:** exchange connection setup data. Media encryption and key management require a separately reviewed design.
 - **Operations:** backups, monitoring and incident response with strict access controls and minimised logs.
@@ -86,7 +86,7 @@ This is a logical target diagram, not a statement that these application feature
 
 ## Decisions still open
 
-- Application schema, migrations, indexing and retention policies.
+- Long-term message/attachment retention, deletion and backup/restore policy.
 - Exact Redis responsibilities and eviction/persistence policy.
 - Whether production deployments should split database services from the app container.
 - Rust web rendering model and WASM boundary.
