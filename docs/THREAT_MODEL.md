@@ -27,6 +27,7 @@ No security property is considered implemented until it is specified, tested and
 - Account identifiers and the minimum metadata required to operate the service.
 - Backups, object storage, databases, logs and deployment credentials.
 - Build, release and update infrastructure.
+- PostgreSQL cluster files, Redis persistence files and the generated database credential.
 
 ## 3. Adversaries and trust boundaries
 
@@ -42,7 +43,13 @@ The threat model considers:
 
 The server is not trusted with conversation plaintext or private encryption keys. Clients, devices, server APIs, databases, object storage, notification delivery and build infrastructure are separate trust boundaries.
 
-## 4. Threats and required controls
+## 4. Current bundled runtime
+
+The initial Docker image runs Lauwk, PostgreSQL 19 and Redis 8.12.2 in one container. PostgreSQL and Redis bind only to `127.0.0.1`; only the HTTP service port is exposed. Each database process runs under its own unprivileged system account. The data directory and generated PostgreSQL password are persistent and must be included in access-control, backup and incident-response procedures.
+
+This packaging choice does not make the database contents encrypted at rest. Host access, volume permissions, backup encryption and restore testing remain operational requirements. A larger deployment should consider separating database services from the web process.
+
+## 5. Threats and required controls
 
 | Threat | Required controls |
 |---|---|
@@ -55,10 +62,11 @@ The server is not trusted with conversation plaintext or private encryption keys
 | Injection and parser abuse | Strict schemas, parameterized queries, output encoding, bounded parsers |
 | Abuse and resource exhaustion | Per-action quotas, 429 responses, concurrency and payload limits |
 | Malicious uploads | Size/type limits, isolated processing, opaque encrypted storage |
+| Database credential or volume theft | Loopback-only listeners, restricted filesystem permissions, encrypted backups, credential rotation procedure |
 | Supply-chain compromise | Lockfiles, dependency review, provenance and protected releases |
 | Metadata exposure | Minimise collection, access, retention and disclosure |
 
-## 5. Abuse controls and HTTP behaviour
+## 6. Abuse controls and HTTP behaviour
 
 Rate limits must be applied at multiple levels where appropriate: account, device, IP/network, endpoint and resource. IP-based controls must account for shared networks and VPNs and must not be the only identity signal.
 
@@ -66,7 +74,7 @@ When a quota is exceeded, return HTTP 429 with a meaningful `Retry-After` value 
 
 Other expected responses include 401 for missing/invalid authentication, 403 for authenticated but forbidden actions, 413 for oversized payloads and 415 for unsupported media types. Error bodies must not leak secrets or internal stack traces.
 
-## 6. Out of scope and limitations
+## 7. Out of scope and limitations
 
 - A compromised endpoint can expose plaintext while it is displayed or composed.
 - E2EE does not hide all traffic metadata, timing, IP addresses or service usage.
@@ -74,6 +82,6 @@ Other expected responses include 401 for missing/invalid authentication, 403 for
 - No claim of post-quantum security is permitted until the complete protocol and implementation are selected, reviewed and tested.
 - This document is not a certification or a completed penetration test.
 
-## 7. Review requirements
+## 8. Review requirements
 
 Review this model whenever a new data flow, client platform, cryptographic protocol, account recovery method or privileged service is introduced. Before public launch, commission an independent security assessment and publish a remediation process.
