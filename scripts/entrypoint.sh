@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 export PATH="/usr/lib/postgresql/19/bin:/usr/local/bin:$PATH"
 
@@ -27,8 +28,9 @@ chown root:root "$DATA_DIR"
 chmod 0755 "$DATA_DIR"
 chown -R postgres:postgres "$PGDATA"
 chown -R redis:redis "$REDIS_DIR"
+chmod 0700 "$PGDATA" "$REDIS_DIR"
 chown postgres:postgres /run/postgresql
-chmod 2775 /run/postgresql
+chmod 2770 /run/postgresql
 
 if [[ ! -s "$PGDATA/PG_VERSION" ]]; then
   if [[ -z "${POSTGRES_PASSWORD:-}" ]]; then
