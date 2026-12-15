@@ -8,7 +8,7 @@ mod tests {
             tls_codec::Deserialize,
             BasicCredential, Ciphersuite, CredentialWithKey, Extensions, KeyPackage,
             MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
-            ProcessedMessageContent, ProtocolMessage, StagedWelcome,
+            ProcessedMessageContent, ProcessedWelcome, ProtocolMessage,
         },
     };
     use openmls_basic_credential::SignatureKeyPair;
@@ -92,13 +92,15 @@ mod tests {
         };
 
         let join_config = MlsGroupJoinConfig::builder().build();
-        let staged = StagedWelcome::new_from_welcome(
+        let processed_welcome = ProcessedWelcome::new_from_welcome(
             &bob_provider,
             &join_config,
             welcome,
-            None,
         )
-        .expect("stage Bob's group join");
+        .expect("process Bob's Welcome");
+        let staged = processed_welcome
+            .into_staged_welcome(&bob_provider, None)
+            .expect("stage Bob's group join");
         let mut bob_group = staged
             .into_group(&bob_provider)
             .expect("create Bob's group state");
