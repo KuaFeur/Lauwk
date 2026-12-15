@@ -14,6 +14,7 @@ export PATH="/usr/lib/postgresql/19/bin:/usr/local/bin:$PATH"
 
 PGDATA="${PGDATA:-${DATA_DIR}/postgres}"
 REDIS_DIR="${REDIS_DIR:-${DATA_DIR}/redis}"
+PGSOCKET_DIR="${PGSOCKET_DIR:-${DATA_DIR}/run}"
 APP_PASSWORD_FILE="${DATA_DIR}/.postgres_password"
 ADMIN_PASSWORD_FILE="${DATA_DIR}/.postgres_superuser_password"
 
@@ -44,14 +45,8 @@ store_secret() {
   chmod 0600 "$1"
 }
 
-mkdir -p "$DATA_DIR" "$PGDATA" "$REDIS_DIR" /run/postgresql
-chown 0:0 "$DATA_DIR"
-chmod 0755 "$DATA_DIR"
-chown -R postgres:postgres "$PGDATA"
-chown -R redis:redis "$REDIS_DIR"
-chmod 0700 "$PGDATA" "$REDIS_DIR"
-chown postgres:postgres /run/postgresql
-chmod 2770 /run/postgresql
+mkdir -p "$DATA_DIR" "$PGDATA" "$REDIS_DIR" "$PGSOCKET_DIR"
+chmod 0700 "$PGDATA" "$REDIS_DIR" "$PGSOCKET_DIR"
 
 LEGACY_CLUSTER=0
 if [[ ! -s "$PGDATA/PG_VERSION" ]]; then
@@ -62,11 +57,12 @@ if [[ ! -s "$PGDATA/PG_VERSION" ]]; then
   store_secret "$APP_PASSWORD_FILE" "$POSTGRES_PASSWORD"
   store_secret "$ADMIN_PASSWORD_FILE" "$POSTGRES_SUPERUSER_PASSWORD"
 
-  install -o postgres -g postgres -m 0600 /dev/null /run/lauwk-pg-password
-  printf '%s\n' "$POSTGRES_SUPERUSER_PASSWORD" > /run/lauwk-pg-password
-  gosu postgres initdb -D "$PGDATA" --username=postgres \
-    --pwfile=/run/lauwk-pg-password --auth-local=scram-sha-256 --auth-host=scram-sha-256
-  rm -f /run/lauwk-pg-password
+  INITDB_PASSWORD_FILE="$DATA_DIR/.initdb-password"
+  printf '%s\n' "$POSTGRES_SUPERUSER_PASSWORD" > "$INITDB_PASSWORD_FILE"
+  chmod 0600 "$INITDB_PASSWORD_FILE"
+  initdb -D "$PGDATA" --username=postgres \
+    --pwfile="$INITDB_PASSWORD_FILE" --auth-local=scram-sha-256 --auth-host=scram-sha-256
+  rm -f "$INITDB_PASSWORD_FILE"
 
   ADMIN_USER=postgres
   ADMIN_PASSWORD="$POSTGRES_SUPERUSER_PASSWORD"
@@ -107,10 +103,10 @@ else
   fi
 fi
 
-gosu postgres postgres -D "$PGDATA" \
+postgres -D "$PGDATA" \
   -c "listen_addresses=127.0.0.1" \
   -c "port=$POSTGRES_PORT" \
-  -c "unix_socket_directories=/run/postgresql" \
+  -c "unix_socket_directories=$PGSOCKET_DIR" \
   -c "password_encryption=scram-sha-256" &
 PG_PID=$!
 
@@ -142,13 +138,13 @@ if ! pg_isready -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$ADMIN_USER" -d postgres >/
 fi
 
 admin_psql() {
-  PGPASSWORD="$ADMIN_PASSWORD" gosu postgres psql \
+  PGPASSWORD="$ADMIN_PASSWORD" psql \
     -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$ADMIN_USER" -d postgres \
     -v ON_ERROR_STOP=1 "$@"
 }
 
 if [[ "$LEGACY_CLUSTER" == "0" && "$ADMIN_USER" == "postgres" ]]; then
-  if ! PGPASSWORD="$ADMIN_PASSWORD" gosu postgres psql \
+  if ! PGPASSWORD="$ADMIN_PASSWORD" psql \
     -h 127.0.0.1 -p "$POSTGRES_PORT" -U postgres -d postgres \
     -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'postgres'" | grep -q 1; then
     # Recover an interrupted migration from the former application-superuser layout.
@@ -175,11 +171,11 @@ fi
 admin_psql -c "ALTER ROLE \"$POSTGRES_USER\" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"
 
 if ! admin_psql -tAc "SELECT 1 FROM pg_database WHERE datname = '$POSTGRES_DB'" | grep -q 1; then
-  PGPASSWORD="$ADMIN_PASSWORD" gosu postgres createdb -h 127.0.0.1 -p "$POSTGRES_PORT" \
+  PGPASSWORD="$ADMIN_PASSWORD" createdb -h 127.0.0.1 -p "$POSTGRES_PORT" \
     -U "$ADMIN_USER" --owner="$POSTGRES_USER" "$POSTGRES_DB"
 fi
 
-gosu redis redis-server \
+redis-server \
   --bind 127.0.0.1 \
   --protected-mode yes \
   --port "$REDIS_PORT" \
@@ -215,7 +211,7 @@ export REDIS_DB=0
 export PORT RUST_LOG
 unset POSTGRES_PASSWORD POSTGRES_SUPERUSER_PASSWORD ADMIN_PASSWORD PGPASSWORD
 
-gosu lauwk /usr/local/bin/lauwk &
+/usr/local/bin/lauwk &
 APP_PID=$!
 
 set +e
