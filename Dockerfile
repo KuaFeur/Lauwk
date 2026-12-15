@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && groupadd --system --gid 10001 lauwk \
     && useradd --system --uid 10001 --gid lauwk --no-create-home --shell /usr/sbin/nologin lauwk
 COPY --from=builder /build/target/release/lauwk /usr/local/bin/lauwk
-ENV PORT=8080
-EXPOSE 8080
+ENV PORT=1984
+EXPOSE 1984
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/lauwk"]
