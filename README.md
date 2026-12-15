@@ -61,6 +61,7 @@ The messaging API is authenticated and checks conversation membership independen
 - [Private messaging transport and API](docs/PRIVATE_MESSAGING.md)
 - [Threat model](docs/THREAT_MODEL.md)
 - [Cryptography requirements](docs/CRYPTOGRAPHY.md)
+- [Isolated OpenMLS post-quantum prototype](crypto-prototype/README.md)
 - [Privacy design](docs/PRIVACY.md)
 - [Brand assets](docs/BRAND.md)
 - [Security policy](SECURITY.md)
