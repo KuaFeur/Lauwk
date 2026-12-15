@@ -183,10 +183,9 @@ struct UploadStatus {
 }
 
 #[derive(Serialize)]
-struct AttachmentChunk {
+struct UploadCompleted {
     attachment_id: Uuid,
-    chunk_index: i32,
-    byte_length: i32,
+    size_bytes: i64,
     sha256: String,
 }
 
@@ -667,7 +666,7 @@ async fn upload_chunk(State(state):State<MessagingState>,Path((id,index)):Path<(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,headers:HeaderMap)->Result<Json<AttachmentChunk>,ApiError>{
+async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,headers:HeaderMap)->Result<Json<UploadCompleted>,ApiError>{
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
@@ -681,10 +680,9 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
     let alive:bool=row.try_get("alive").map_err(|_|ApiError::internal())?;
     if state_value=="ready" {
         tx.commit().await.map_err(|_| ApiError::internal())?;
-        return Ok(Json(AttachmentChunk {
+        return Ok(Json(UploadCompleted {
             attachment_id: id,
-            chunk_index: -1,
-            byte_length: size as i32,
+            size_bytes: size,
             sha256: hex(&expected),
         }));
     }
@@ -714,7 +712,7 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
     }
     sqlx::query("UPDATE attachments SET state='ready',completed_at=NOW(),expires_at=NULL WHERE id=$1 AND sender_user_id=$2")
         .bind(id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
-    Ok(Json(AttachmentChunk{attachment_id:id,chunk_index:-1,byte_length:size as i32,sha256:hex(&actual)}))
+    Ok(Json(UploadCompleted{attachment_id:id,size_bytes:size,sha256:hex(&actual)}))
 }
 
 async fn download_chunk(State(state):State<MessagingState>,Path((id,index)):Path<(Uuid,i32)>,headers:HeaderMap)->Result<Response,ApiError>{
