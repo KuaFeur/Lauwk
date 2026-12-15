@@ -37,7 +37,7 @@ async fn main() {
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http());
 
-    let port = env::var("PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(8080);
+    let port = env::var("PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(1984);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind listener");
     tracing::info!(%addr, "Lauwk web server listening");
