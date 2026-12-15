@@ -7,7 +7,7 @@ mod tests {
         prelude::{
             tls_codec::Deserialize,
             BasicCredential, Ciphersuite, CredentialWithKey, Extensions, KeyPackage,
-            MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageIn,
+            MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
             ProcessedMessageContent, ProtocolMessage, StagedWelcome,
         },
     };
