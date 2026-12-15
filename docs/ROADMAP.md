@@ -7,7 +7,10 @@ This roadmap tracks the five foundation priorities and the staged Rust delivery 
 - [x] Commit to Rust for the web application and future applications.
 - [x] Make the web version the sole initial development target.
 - [x] Define `/` as the public landing page and `/app` as the messaging application entry point.
-- [ ] Select and document the Rust web framework, server runtime and WASM boundary.
+- [x] Select the initial web server stack (Axum and Tokio).
+- [x] Bundle PostgreSQL 19 and Redis 8.12.2 in the development/runtime image.
+- [ ] Define the application schema, migrations, data ownership and retention.
+- [ ] Specify Redis use, persistence and eviction policies.
 - [ ] Define measurable web stability and security gates.
 - [ ] Start additional applications only after the web version meets those gates.
 
@@ -16,9 +19,9 @@ This roadmap tracks the five foundation priorities and the staged Rust delivery 
 - [x] Publish an initial logical architecture.
 - [x] Identify assets, trust boundaries and principal threats.
 - [x] Record Rust-first and web-first delivery strategy.
-- [ ] Select Rust web framework, runtime, storage and delivery technologies.
+- [x] Document the initial Axum/Tokio, PostgreSQL and Redis runtime.
 - [ ] Review the threat model with an independent security specialist.
-- [ ] Record architecture decision records (ADRs).
+- [ ] Record architecture decision records (ADRs) for schema, Redis roles and production topology.
 
 ## 2. Cryptographic protocol
 
