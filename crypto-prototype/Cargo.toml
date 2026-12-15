@@ -6,8 +6,12 @@ license = "MIT"
 publish = false
 description = "Isolated OpenMLS post-quantum protocol feasibility tests for Lauwk"
 
-[dev-dependencies]
-openmls = { version = "=0.10.0-rc.1", features = ["libcrux-provider", "draft-ietf-mls-pq-ciphersuites"] }
+[dependencies]
+argon2 = "0.5.3"
+chacha20poly1305 = "0.10.1"
+openmls = { version = "=0.10.0-rc.1", features = ["libcrux-provider", "draft-ietf-mls-pq-ciphersuites", "js"] }
 openmls_basic_credential = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_libcrux_crypto = { version = "=0.5.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_traits = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+zeroize = "1.8.1"
