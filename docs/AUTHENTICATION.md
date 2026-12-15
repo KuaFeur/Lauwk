@@ -2,7 +2,7 @@
 
 ## Current scope
 
-The initial implementation supports pseudonym/password registration, login, current-session lookup and logout. It does not yet implement messaging, email verification, password reset, MFA/passkeys, device management or account deletion.
+The initial implementation supports pseudonym/password registration, login, current-session lookup and logout. It does not yet implement messaging, password reset, MFA/passkeys, device management or account deletion. Lauwk does not request, store or use email addresses for accounts.
 
 ## HTTP API
 
@@ -15,12 +15,12 @@ All endpoints are same-origin and use JSON except logout's empty 204 response.
 | POST | /api/auth/logout | Revoke the current session |
 | GET | /api/auth/me | Return the current authenticated account |
 
-Registration and login both accept username and password. Pseudonyms are normalized to lowercase and must be 3–24 ASCII characters using letters, digits, dot, hyphen or underscore. Unknown JSON fields are rejected. The request body limit is 16 KiB. Passwords must contain at least 12 bytes and no more than 1,024 bytes.
+Registration and login both accept username and password. Pseudonyms are normalized to lowercase and must be 3–24 ASCII characters using letters, digits, dot, hyphen or underscore. No email address is requested or stored. Unknown JSON fields are rejected. The request body limit is 16 KiB. Passwords must contain at least 12 bytes and no more than 1,024 bytes.
 
 ## Database
 
 The embedded SQLx migration creates:
-- users: account identifier, normalized email, display name, Argon2id verifier and account disable timestamp.
+- users: account identifier, unique normalized pseudonym, Argon2id verifier and account disable timestamp.
 - sessions: account reference, SHA-256 digest of the opaque session token, creation and expiry timestamps.
 - auth_rate_limits: hashed action/pseudonym buckets and a 15-minute attempt window.
 
@@ -40,7 +40,6 @@ The pseudonym-based limiter does not replace edge-level IP/network abuse protect
 
 ## Outstanding work before public launch
 
-- Verify email ownership before enabling normal account use.
 - Design secure password recovery and account deletion.
 - Add MFA/passkeys and account/session management.
 - Add edge-level network throttling and abuse monitoring.
