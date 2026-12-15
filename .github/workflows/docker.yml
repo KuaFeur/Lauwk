@@ -137,6 +137,11 @@ jobs:
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/device.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/devices --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
           curl --fail --silent --show-error "http://127.0.0.1:6410/api/users/$user1/devices" --header "$auth2" | jq -e --arg device "$device_id" 'any(.[]; .device_id == $device)'
+          device2="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+          bundle2="$(printf 'second-public-device-bundle-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          payload="$(jq -cn --arg id "$device2" --arg bundle "$bundle2" '{id:$id,label:"CI peer device",protocol_version:1,bundle:$bundle}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/devices --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
           payload="$(jq -cn --arg username "$user2" '{username:$username}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
@@ -156,7 +161,7 @@ jobs:
           test "$status" = "201"
           jq -e --arg reply "$message1" '.reply_to_message_id == $reply' "$RUNNER_TEMP/reply.json"
           reaction_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-          payload="$(jq -cn --arg id "$reaction_id" --arg device "$device_id" --arg envelope "$envelope" '{id:$id,device_id:$device,envelope:$envelope}')"
+          payload="$(jq -cn --arg id "$reaction_id" --arg device "$device2" --arg envelope "$envelope" '{id:$id,device_id:$device,envelope:$envelope}')"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/messages/$message2/reactions" --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
           curl --fail --silent --show-error "http://127.0.0.1:6410/api/messages/$message2/reactions" --header "$auth1" | jq -e --arg id "$reaction_id" 'any(.[]; .id == $id)'
