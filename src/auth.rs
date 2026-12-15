@@ -430,13 +430,14 @@ async fn enforce_rate_limit(
     .await
     .map_err(|_| ApiError::internal())?;
 
-    if attempts == 1 {
-        let _ = sqlx::query(
-            "DELETE FROM auth_rate_limits WHERE window_started_at < NOW() - INTERVAL '1 day'",
-        )
+    let _ = sqlx::query(
+        "DELETE FROM auth_rate_limits WHERE window_started_at < NOW() - INTERVAL '1 day'",
+    )
+    .execute(&state.pool)
+    .await;
+    let _ = sqlx::query("DELETE FROM sessions WHERE expires_at <= NOW()")
         .execute(&state.pool)
         .await;
-    }
 
     if attempts > limit {
         return Err(ApiError::new(
