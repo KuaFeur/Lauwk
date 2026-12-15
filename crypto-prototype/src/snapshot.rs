@@ -21,6 +21,7 @@ const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 const KEY_LEN: usize = 32;
 const HEADER_LEN: usize = 4 + 1 + SALT_LEN + NONCE_LEN;
+const MIN_PASSPHRASE_BYTES: usize = 16;
 const MAX_PASSPHRASE_BYTES: usize = 1024;
 const MAX_CONTEXT_BYTES: usize = 256;
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
@@ -158,7 +159,7 @@ pub fn restore_encrypted_snapshot(
 }
 
 fn validate_passphrase(passphrase: &str) -> Result<(), SnapshotError> {
-    if passphrase.is_empty() || passphrase.len() > MAX_PASSPHRASE_BYTES {
+    if passphrase.len() < MIN_PASSPHRASE_BYTES || passphrase.len() > MAX_PASSPHRASE_BYTES {
         return Err(SnapshotError::InvalidPassphrase);
     }
     Ok(())
@@ -180,7 +181,7 @@ fn associated_data(context: &[u8]) -> Vec<u8> {
 }
 
 fn derive_key(passphrase: &str, salt: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, SnapshotError> {
-    let params = Params::new(19_456, 2, 1, Some(KEY_LEN)).map_err(|_| SnapshotError::KeyDerivation)?;
+    let params = Params::new(65_536, 3, 1, Some(KEY_LEN)).map_err(|_| SnapshotError::KeyDerivation)?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = Zeroizing::new([0_u8; KEY_LEN]);
     argon2
@@ -300,7 +301,7 @@ mod tests {
 
         let wrong_password_provider = Provider::new().expect("create wrong-password provider");
         assert_eq!(
-            restore_encrypted_snapshot(&wrong_password_provider, "incorrect", b"account-uuid/device-uuid", &snapshot),
+            restore_encrypted_snapshot(&wrong_password_provider, "wrong-local-unlock-passphrase", b"account-uuid/device-uuid", &snapshot),
             Err(SnapshotError::Authentication)
         );
         let wrong_context_provider = Provider::new().expect("create wrong-context provider");
