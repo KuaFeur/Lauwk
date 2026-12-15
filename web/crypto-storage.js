@@ -79,7 +79,7 @@ function createTransaction(database, mode) {
  * Load an encrypted OpenMLS state snapshot for one account/device pair.
  * Returns null when this browser has no local state for that device.
  */
-export async function loadEncryptedSnapshot(accountId, deviceId) {
+export async function loadDeviceCryptoState(accountId, deviceId) {
   const key = storageKey(accountId, deviceId);
   const database = await openDatabase();
   const transaction = createTransaction(database, "readonly");
@@ -97,18 +97,39 @@ export async function loadEncryptedSnapshot(accountId, deviceId) {
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_SNAPSHOT_BYTES) {
     throw new Error("Invalid encrypted snapshot size.");
   }
-  return new Uint8Array(bytes);
+  const signaturePublicKey = record.signaturePublicKey == null
+    ? null
+    : new Uint8Array(record.signaturePublicKey);
+  return {
+    snapshot: new Uint8Array(bytes),
+    signaturePublicKey,
+  };
+}
+
+/**
+ * Load only the encrypted snapshot bytes for one account/device pair.
+ */
+export async function loadEncryptedSnapshot(accountId, deviceId) {
+  const state = await loadDeviceCryptoState(accountId, deviceId);
+  return state?.snapshot ?? null;
 }
 
 /**
  * Atomically persist an already-encrypted snapshot.
  * This must complete before an outbound MLS message is sent to the server.
  */
-export async function saveEncryptedSnapshot(accountId, deviceId, snapshot) {
+export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey = null) {
   const key = storageKey(accountId, deviceId);
   const bytes = snapshot instanceof Uint8Array ? new Uint8Array(snapshot) : new Uint8Array(snapshot);
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_SNAPSHOT_BYTES) {
     throw new RangeError("Encrypted snapshot size is outside the supported range.");
+  }
+
+  const publicKeyBytes = signaturePublicKey == null
+    ? null
+    : (signaturePublicKey instanceof Uint8Array ? new Uint8Array(signaturePublicKey) : new Uint8Array(signaturePublicKey));
+  if (publicKeyBytes && (publicKeyBytes.byteLength === 0 || publicKeyBytes.byteLength > 16 * 1024)) {
+    throw new RangeError("Invalid public signature key size.");
   }
 
   const database = await openDatabase();
@@ -117,6 +138,7 @@ export async function saveEncryptedSnapshot(accountId, deviceId, snapshot) {
   transaction.objectStore(STORE_NAME).put({
     formatVersion: SNAPSHOT_FORMAT_VERSION,
     snapshot: bytes,
+    signaturePublicKey: publicKeyBytes,
     updatedAt: new Date().toISOString(),
   }, key);
   await done;
