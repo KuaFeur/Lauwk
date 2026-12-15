@@ -670,7 +670,7 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
-    let row=sqlx::query("SELECT size_bytes,chunk_count,expected_sha256,state,expires_at>NOW() AS alive FROM attachments WHERE id=$1 AND sender_user_id=$2 FOR UPDATE")
+    let row=sqlx::query("SELECT size_bytes,chunk_count,expected_sha256,state,COALESCE(expires_at>NOW(),TRUE) AS alive FROM attachments WHERE id=$1 AND sender_user_id=$2 FOR UPDATE")
         .bind(id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|_|ApiError::internal())?
         .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Transfert introuvable."))?;
     let size:i64=row.try_get("size_bytes").map_err(|_|ApiError::internal())?;
