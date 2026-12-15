@@ -34,31 +34,73 @@ async fn app_page() -> Html<&'static str> {
 }
 
 async fn styles() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))], CSS)
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/css; charset=utf-8"),
+        )],
+        CSS,
+    )
 }
 
 async fn app_styles() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))], APP_CSS)
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/css; charset=utf-8"),
+        )],
+        APP_CSS,
+    )
 }
 
 async fn app_script() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"))], APP_JS)
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/javascript; charset=utf-8"),
+        )],
+        APP_JS,
+    )
 }
 
 async fn motion() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"))], MOTION)
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/javascript; charset=utf-8"),
+        )],
+        MOTION,
+    )
 }
 
 async fn logo() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))], LOGO)
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("image/svg+xml"),
+        )],
+        LOGO,
+    )
 }
 
 async fn favicon() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))], FAVICON)
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("image/svg+xml"),
+        )],
+        FAVICON,
+    )
 }
 
 async fn legal_css() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"))], LEGAL_CSS)
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/css; charset=utf-8"),
+        )],
+        LEGAL_CSS,
+    )
 }
 
 async fn legal_notices() -> Html<&'static str> {
@@ -80,7 +122,9 @@ async fn health() -> (StatusCode, &'static str) {
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(env::var("RUST_LOG").unwrap_or_else(|_| "lauwk=info,tower_http=info".into()))
+        .with_env_filter(
+            env::var("RUST_LOG").unwrap_or_else(|_| "lauwk=info,tower_http=info".into()),
+        )
         .init();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set by the runtime");
@@ -90,8 +134,8 @@ async fn main() {
         .await
         .expect("connect to PostgreSQL");
 
-    let public_origin = env::var("PUBLIC_ORIGIN")
-        .unwrap_or_else(|_| "https://lauwk.voxy-bot.xyz".to_owned());
+    let public_origin =
+        env::var("PUBLIC_ORIGIN").unwrap_or_else(|_| "https://lauwk.voxy-bot.xyz".to_owned());
     let secure_cookie = env::var("COOKIE_SECURE")
         .map(|value| !value.eq_ignore_ascii_case("false"))
         .unwrap_or(true);
@@ -134,7 +178,9 @@ async fn main() {
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(6410);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind listener");
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("bind listener");
     tracing::info!(%addr, "Lauwk web server listening");
     axum::serve(listener, app).await.expect("serve application");
 }
