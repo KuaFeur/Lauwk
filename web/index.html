@@ -1,109 +1,151 @@
 <!doctype html>
 <html lang="fr">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#102d29">
-  <meta name="description" content="Lauwk. La confidentialité est un droit. Une messagerie privée, pensée pour vos conversations et vos groupes.">
-  <title>Lauwk — La confidentialité est un droit.</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Sora:wght@400;500;600;700;800&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/styles.css?v=20261215-3">
-  <script src="/assets/motion.js?v=20261215-3" defer></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#062D2B">
+<title>Lauwk — Messagerie privée. Entre nous.</title>
+<meta name="description" content="Lauwk, messagerie privée : conversations individuelles, groupes fermés, aucun fil public. Open source sous licence MIT.">
+<meta property="og:title" content="Lauwk — Entre nous.">
+<meta property="og:description" content="Une messagerie privée, sans fil public. Open source, licence MIT.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/styles.css?v=20261215-6">
+<noscript><style>.tabs{display:none}.pn[hidden]{display:flex!important}.cap[hidden]{display:block!important}.pn{animation:none}</style></noscript>
+<script src="/assets/motion.js?v=20261215-6" defer></script>
 </head>
 <body>
-  <div class="scroll-progress" aria-hidden="true"></div>
-  <header class="site-header">
-    <a class="brand" href="/" aria-label="Lauwk, accueil"><img src="/assets/lauwk-logo.svg" alt=""><span>lauwk</span></a>
-    <nav aria-label="Navigation principale">
-      <a href="#vision">La vision</a><a href="#principes">Les principes</a><a href="#open-source">Open source</a><a class="nav-cta" href="#fin">À propos <span class="material-symbols-rounded">north_east</span></a>
-    </nav>
-    <span class="header-index">MESSAGERIE PRIVÉE <i>—</i> 2026</span>
-  </header>
-
-  <main>
-    <section class="hero" id="hero-title">
-      <div class="hero-rail"><span>UN ESPACE À VOUS</span><span>CONÇU POUR RESTER PRIVÉ</span><span>01 / 03</span></div>
-      <div class="hero-main">
-        <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-line"></span> LAUWK, MESSAGERIE PRIVÉE</p>
-          <h1>La vie<br>privée est<br><em>un droit.</em></h1>
-          <div class="hero-under">
-            <p>Vos conversations ne devraient appartenir qu'à vous. C'est aussi simple que ça.</p>
-            <a class="discover" href="#vision"><span>Découvrir notre vision</span><span class="material-symbols-rounded">arrow_downward</span></a>
-          </div>
+<a class="skip-link" href="#main-content">Aller au contenu</a>
+<div class="pg" aria-hidden="true"></div>
+<header>
+  <a class="br" href="/" aria-label="Lauwk, accueil"><img src="/assets/lauwk-logo.svg" alt="">lauwk</a>
+  <button class="mb" type="button" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="menu"><span class="ms" aria-hidden="true">menu</span></button>
+  <nav class="main-nav" id="menu" aria-label="Navigation principale">
+    <a href="#philosophie">Philosophie</a><a href="#conversations">Conversations</a><a href="#principes">Principes</a><a href="#open-source">Open source</a><a href="#etat">État du projet</a>
+  </nav>
+  <a class="btn hd-btn" href="https://github.com/KuaFeur/Lauwk" target="_blank" rel="noopener noreferrer">Code source <span class="ms" aria-hidden="true">north_east</span> <span class="sr">(s’ouvre dans un nouvel onglet)</span></a>
+</header>
+<main id="main-content" tabindex="-1">
+<section class="hero" id="top">
+  <div class="disc" aria-hidden="true">
+    <i class="rg r3"></i><i class="rg r2"></i><i class="rg r1"></i>
+    <svg viewBox="0 0 200 200"><defs><path id="c" d="M100,100 m-86,0 a86,86 0 1,1 172,0 a86,86 0 1,1 -172,0"/></defs><text><textPath href="#c" textLength="536" lengthAdjust="spacing">PRIVÉ PAR CONCEPTION · SANS FIL PUBLIC · OPEN SOURCE · </textPath></text></svg>
+    <img src="/assets/lauwk-logo.svg" alt="">
+  </div>
+  <p class="lab st">En construction · pas encore ouvert au public</p>
+  <h1><span class="ln"><span>Entre</span></span><span class="ln"><span>nous<i class="dot">.</i></span></span></h1>
+  <div class="hero-row">
+    <p>Lauwk est une messagerie privée : des conversations à deux, des groupes fermés, et aucun fil public. Open source, sous licence MIT.</p>
+    <div class="acts">
+      <a class="btn" href="https://github.com/KuaFeur/Lauwk" target="_blank" rel="noopener noreferrer">Lire le code <span class="ms" aria-hidden="true">north_east</span> <span class="sr">(s’ouvre dans un nouvel onglet)</span></a>
+      <a class="btn g" href="#philosophie">Notre philosophie <span class="ms" aria-hidden="true">south</span></a>
+    </div>
+  </div>
+</section>
+<section class="sec lt mani" id="philosophie">
+  <h2 class="sr">Philosophie</h2>
+  <p class="lab rv">01 — Philosophie</p>
+  <p>Une conversation n’est pas un produit. Elle n’a pas à être lue, classée, vendue ni exposée. Lauwk part d’un principe simple : ce qui est dit à quelqu’un reste entre vous et cette personne.</p>
+</section>
+<section class="sec" id="conversations">
+  <div class="cv">
+    <div class="rv">
+      <p class="lab">02 — Conversations</p>
+      <h2>À deux.<br>Ou <em>en cercle fermé.</em></h2>
+      <div class="tabs" role="tablist" aria-label="Type de conversation" aria-orientation="horizontal">
+        <button type="button" role="tab" id="tab-a" aria-selected="true" aria-controls="pn-a" data-t="a">Un à un</button>
+        <button type="button" role="tab" id="tab-b" aria-selected="false" aria-controls="pn-b" data-t="b" tabindex="-1">Groupe privé</button>
+      </div>
+      <p class="lead cap" id="cap-a">Un échange entre deux personnes, et rien autour : pas d’abonnés, pas de réactions publiques, pas de spectateurs.</p>
+      <p class="lead cap" id="cap-b" hidden>Un groupe se rejoint sur invitation. Il a des membres, pas un public : ce qui s’y dit reste dans le cercle.</p>
+    </div>
+    <div class="stage rv">
+      <div class="ph">
+        <div class="pn" id="pn-a" role="tabpanel" aria-labelledby="tab-a" tabindex="0">
+          <div class="ph-h"><span class="av">I</span><span>Inès<small>Conversation à deux</small></span></div>
+          <p class="sys">Aujourd’hui</p>
+          <div class="bb r" style="--d:.2s">Tu as vu le message d’hier ?</div>
+          <div class="bb s" style="--d:.9s">Oui. On en parle ici, pas ailleurs.</div>
+          <div class="ty" style="--d:1.7s" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="bb r" style="--d:2.8s">Parfait. Je t’appelle ce soir.</div>
         </div>
-        <div class="hero-art" aria-label="Emblème Lauwk">
-          <div class="art-caption art-caption-top"><span>FIG. 01</span><span>PRIVATE BY DESIGN</span></div>
-          <div class="art-field">
-            <div class="art-frame"></div>
-            <div class="art-ring"></div>
-            <div class="art-disc"><img src="/assets/lauwk-logo.svg" alt="Logo Lauwk"></div>
-            <span class="art-coordinate coordinate-one">48° 51' 24.0" N</span>
-            <span class="art-coordinate coordinate-two">02° 21' 08.0" E</span>
-            <span class="art-index">L.</span>
-          </div>
-          <div class="art-caption art-caption-bottom"><span>VOS ÉCHANGES.</span><span>VOS RÈGLES.</span></div>
+        <div class="pn" id="pn-b" role="tabpanel" aria-labelledby="tab-b" tabindex="0" hidden>
+          <div class="ph-h"><span class="avs"><span class="av">A</span><span class="av">M</span><span class="av">S</span></span><span>Atelier<small>4 membres · sur invitation</small></span></div>
+          <p class="sys">Inès a rejoint le groupe</p>
+          <div class="bb r" style="--d:.2s"><b>Malo</b>Le planning est dans le groupe.</div>
+          <div class="bb s" style="--d:.9s">Merci, je confirme pour jeudi.</div>
+          <div class="ty" style="--d:1.7s" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="bb r" style="--d:2.8s"><b>Sam</b>Noté. On se retrouve jeudi.</div>
         </div>
+        <div class="inp" aria-hidden="true"><span>Écrire un message</span><span class="ms">arrow_upward</span></div>
+        <p class="ph-f"><span class="ms" aria-hidden="true">draw</span>Maquette conceptuelle, pas l’application finale</p>
       </div>
-      <div class="hero-baseline"><span>NI PUBLICITÉ. NI PROFILAGE. NI BRUIT.</span><span class="baseline-rule"></span><span>FAIT POUR LES ÉCHANGES QUI COMPTENT</span></div>
-    </section>
-
-    <section class="statement" id="vision">
-      <div class="statement-side reveal"><span>02 / LA VISION</span><span class="statement-mark">L.</span></div>
-      <div class="statement-content reveal">
-        <p class="eyebrow"><span class="eyebrow-line"></span> UNE CONVICTION, PAS UN ARGUMENT MARKETING</p>
-        <h2>Une conversation<br>n'est <em>pas un produit.</em></h2>
-        <div class="statement-bottom"><p>Parler à ses proches ne devrait pas coûter sa vie privée. Vos messages, vos liens et vos moments ne sont pas une matière première à exploiter.</p><span class="statement-aside">KEEP IT<br>BETWEEN US.</span></div>
-      </div>
-    </section>
-
-    <section class="principles" id="principes">
-      <div class="principles-head reveal">
-        <div><p class="eyebrow"><span class="eyebrow-line"></span> CE QUI NE SE NÉGOCIE PAS</p><h2>Le privé<br>reste <em>privé.</em></h2></div>
-        <p>Pas de promesses tapageuses. Des choix de conception clairs, et des engagements que l'on pourra vérifier.</p>
-      </div>
-      <div class="principle-list">
-        <article class="principle reveal"><span class="principle-index">01</span><div class="principle-copy"><h3>Des échanges réellement privés.</h3><p>Des conversations individuelles et des groupes fermés. Pas de fil public, pas de chaîne ouverte, pas de place publique.</p></div><span class="material-symbols-rounded principle-icon">forum</span></article>
-        <article class="principle"><span class="principle-index">02</span><div class="principle-copy"><h3>Vous n'êtes pas le produit.</h3><p>Pas de publicité, pas de vente de données, pas de profilage destiné à monétiser votre attention.</p></div><span class="material-symbols-rounded principle-icon">visibility_off</span></article>
-        <article class="principle"><span class="principle-index">03</span><div class="principle-copy"><h3>La sécurité se démontre.</h3><p>Une architecture pensée pour limiter les données. Les garanties techniques doivent être documentées, testées et vérifiables.</p></div><span class="material-symbols-rounded principle-icon">verified_user</span></article>
-      </div>
-      <div class="principles-foot reveal"><span>LA CONFIDENTIALITÉ N'EST PAS UNE OPTION.</span><span>03 PRINCIPES FONDAMENTAUX</span></div>
-    </section>
-
-
-    <section class="opensource" id="open-source">
-      <div class="opensource-top"><span>04 / TRANSPARENCE</span><span>OPEN SOURCE — MIT</span></div>
-      <div class="opensource-content reveal">
-        <div class="opensource-copy">
-          <p class="eyebrow"><span class="eyebrow-line"></span> OUVERT, AUSSI DANS SON CODE</p>
-          <h2>Pas de boîte noire.<br><em>Du code ouvert.</em></h2>
-          <p>Le code de Lauwk est public et distribué sous licence MIT. Chacun peut le lire, l'étudier, le modifier, le partager et même créer sa propre version. La confidentialité mérite mieux que de simples promesses : elle mérite de pouvoir être examinée.</p>
-          <div class="opensource-actions">
-            <a href="https://github.com/KuaFeur/Lauwk" target="_blank" rel="noopener noreferrer">Voir le serveur <span class="material-symbols-rounded">north_east</span></a>
-            <a href="https://github.com/KuaFeur/Lauwk-Client" target="_blank" rel="noopener noreferrer">Voir les clients <span class="material-symbols-rounded">north_east</span></a>
-          </div>
-        </div>
-        <div class="opensource-stamp" aria-label="Licence MIT">
-          <span class="stamp-overline">PUBLIC REPOSITORIES</span>
-          <strong>MIT</strong>
-          <span class="stamp-rule"></span>
-          <span>READ · USE · MODIFY · SHARE</span>
-          <span class="stamp-bottom">BUILT IN THE OPEN.</span>
-        </div>
-      </div>
-      <div class="opensource-foot"><span>CODE SOURCE ACCESSIBLE À TOUS</span><span>LICENCE MIT · 2026</span></div>
-    </section>
-
-    <section class="closing" id="fin">
-      <div class="closing-top"><span>LAUWK — EN CONSTRUCTION</span><span>FRANCE / 2026</span></div>
-      <div class="closing-content reveal"><p class="eyebrow"><span class="eyebrow-line"></span> GARDEZ LE CONTRÔLE</p><h2>Vos mots.<br><em>Votre espace.</em></h2><a href="#hero-title" class="back-top"><span>Retour en haut</span><span class="material-symbols-rounded">north_east</span></a></div>
-      <div class="closing-watermark" aria-hidden="true">L.</div>
-    </section>
-  </main>
-
-  <footer class="site-footer"><a class="brand" href="/"><img src="/assets/lauwk-logo.svg" alt=""><span>lauwk</span></a><nav class="footer-legal" aria-label="Informations légales"><a href="/mentions-legales">Mentions légales</a><a href="/confidentialite">Confidentialité</a><a href="/conditions">Conditions</a></nav><span>© LAUWK 2026</span></footer>
+    </div>
+  </div>
+</section>
+<section class="dk" id="principes">
+  <div class="sec pr">
+    <aside class="rv"><p class="lab">03 — Principes</p><h2>Le privé<br>reste <em>privé.</em></h2></aside>
+    <div class="pl">
+      <article class="row rv"><b>1</b><div><h3>Privé par structure</h3><p>Conversations individuelles et groupes fermés. Ni fil d’actualité, ni publication publique, ni place du village : l’architecture même exclut le public.</p><p class="ct"><span class="ms" aria-hidden="true">newspaper</span>Contre <s>le fil d’actualité</s></p></div></article>
+      <article class="row rv"><b>2</b><div><h3>Peu de données</h3><p>Collecter le strict nécessaire est un objectif de conception : moins on garde, moins il y a à protéger, à perdre ou à exploiter.</p><p class="ct"><span class="ms" aria-hidden="true">database</span>Contre <s>la collecte par défaut</s></p></div></article>
+      <article class="row rv"><b>3</b><div><h3>Vous n’êtes pas le produit</h3><p>Ni publicité, ni suivi, ni profilage destiné à monétiser votre attention. Un service de messagerie n’a pas à vivre de ce que vous dites.</p><p class="ct"><span class="ms" aria-hidden="true">ads_click</span>Contre <s>le ciblage publicitaire</s></p></div></article>
+      <article class="row rv"><b>4</b><div><h3>Prouvé, pas promis</h3><p>Les garanties de sécurité sont des exigences à démontrer : documentées, testées, puis examinées par des tiers indépendants.</p><p class="ct"><span class="ms" aria-hidden="true">fact_check</span>Contre <s>la confiance aveugle</s></p></div></article>
+    </div>
+  </div>
+</section>
+<section class="sec lt os" id="open-source">
+  <p class="lab rv">04 — Open source</p>
+  <div class="os-top rv"><div class="mit" aria-hidden="true">MIT</div>
+    <div><h2>Serveur et clients.<br><em>Un seul régime : MIT.</em></h2><p class="lead">Les deux dépôts sont publics, sous licence MIT. Chacun peut lire le code, l’utiliser, le modifier et le partager. La confidentialité mérite d’être examinée, pas seulement affirmée.</p></div></div>
+  <div class="repos rv">
+    <a class="rp rp1" href="https://github.com/KuaFeur/Lauwk" target="_blank" rel="noopener noreferrer">
+      <span class="rt"><span>Dépôt 1 · Serveur</span><span>Rust · Axum</span></span>
+      <h3>Lauwk</h3><p>Le serveur : la landing page, puis l’application web de messagerie.</p>
+      <span class="rf"><span class="chip">Licence MIT</span><span>github.com/KuaFeur/Lauwk</span><span class="ms" aria-hidden="true">north_east</span></span>
+     <span class="sr">(s’ouvre dans un nouvel onglet)</span></a>
+    <a class="rp rp2" href="https://github.com/KuaFeur/Lauwk-Client" target="_blank" rel="noopener noreferrer">
+      <span class="rt"><span>Dépôt 2 · Clients</span><span>Applications</span></span>
+      <h3>Lauwk-Client</h3><p>Les clients : ce que vous utiliserez pour parler.</p>
+      <span class="rf"><span class="chip">Licence MIT</span><span>github.com/KuaFeur/Lauwk-Client</span><span class="ms" aria-hidden="true">north_east</span></span>
+     <span class="sr">(s’ouvre dans un nouvel onglet)</span></a>
+  </div>
+</section>
+<section class="sec" id="etat">
+  <div class="pr">
+    <div class="rv"><p class="lab">05 — État du projet</p><h2>Ce qui existe.<br><em>Ce qui reste à prouver.</em></h2></div>
+    <div class="rv">
+      <ul class="lg">
+        <li><span class="tg ok">Décidé</span><span>Rust pour le web et les futures applications. Le web d’abord.</span></li>
+        <li><span class="tg ok">Publié</span><span>Architecture logique, modèle de menace initial, exigences cryptographiques, politique de sécurité.</span></li>
+        <li><span class="tg">À venir</span><span>Choix et vérification du protocole cryptographique.</span></li>
+        <li><span class="tg">À venir</span><span>Revue indépendante du modèle de menace et de la cryptographie.</span></li>
+        <li><span class="tg">À venir</span><span>Ouverture de l’application de messagerie web, une fois les critères de stabilité et de sécurité atteints.</span></li>
+      </ul>
+      <p class="note">Lauwk n’est pas encore un service en production. Aucun chiffrement de bout en bout ni audit n’est revendiqué tant qu’ils ne sont pas implémentés, testés et examinés.</p>
+    </div>
+  </div>
+</section>
+<section class="sec cl" id="fin">
+  <div class="cr rv" aria-hidden="true"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="96"/></svg><img src="/assets/lauwk-logo.svg" alt=""></div>
+  <div class="rv">
+    <p class="lab">06 — Pour finir</p>
+    <h2>Le cercle<br>se <em>referme.</em></h2>
+    <p class="lead">Lauwk se construit à voix haute, dans son code et dans ses documents. Lisez, critiquez, signalez : la confiance se gagne en public.</p>
+    <ul class="ex">
+      <li><a href="https://github.com/KuaFeur/Lauwk/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer"><span class="ms" aria-hidden="true">shield</span>Politique de sécurité<span class="ms" aria-hidden="true">north_east</span> <span class="sr">(s’ouvre dans un nouvel onglet)</span></a></li>
+      <li><a href="https://github.com/KuaFeur/Lauwk/tree/main/docs" target="_blank" rel="noopener noreferrer"><span class="ms" aria-hidden="true">description</span>Architecture et modèle de menace<span class="ms" aria-hidden="true">north_east</span> <span class="sr">(s’ouvre dans un nouvel onglet)</span></a></li>
+      <li><a href="#top"><span class="ms" aria-hidden="true">arrow_upward</span>Revenir au début<span class="ms" aria-hidden="true">north</span></a></li>
+    </ul>
+  </div>
+</section>
+</main>
+<footer>
+  <a class="br" href="/"><img src="/assets/lauwk-logo.svg" alt="">lauwk</a>
+  <nav class="footer-nav" aria-label="Informations légales"><a href="/mentions-legales">Mentions légales</a><a href="/confidentialite">Confidentialité</a><a href="/conditions">Conditions</a></nav>
+  <span class="lab">© Lauwk 2026 · MIT</span>
+</footer>
 </body>
 </html>
