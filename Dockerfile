@@ -25,7 +25,7 @@ FROM debian:bookworm-slim AS runtime
 ARG POSTGRES_MAJOR=19
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg gosu postgresql-common \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg gosu passwd postgresql-common \
     && printf '%s\n' 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
     && install -d /usr/share/keyrings \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/postgresql.gpg \
