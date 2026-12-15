@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const SESSION_COOKIE: &str = "lauwk_session";
@@ -28,6 +29,7 @@ pub struct AuthState {
     public_origin: Arc<str>,
     secure_cookie: bool,
     dummy_password_hash: Arc<str>,
+    hash_slots: Arc<Semaphore>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,10 +105,13 @@ pub async fn initialize(
         return Err("PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into());
     };
     let local_http = scheme == "http"
-        && (authority.starts_with("localhost") || authority.starts_with("127.0.0.1"));
+        && (authority == "localhost"
+            || authority.starts_with("localhost:")
+            || authority == "127.0.0.1"
+            || authority.starts_with("127.0.0.1:"));
     if !(scheme == "https" || local_http)
         || authority.is_empty()
-        || authority.contains(['/', '?', '#', '*'])
+        || authority.chars().any(|character| matches!(character, '/' | '?' | '#' | '*'))
         || authority.chars().any(char::is_whitespace)
     {
         return Err("PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into());
@@ -123,6 +128,7 @@ pub async fn initialize(
         public_origin: Arc::from(origin),
         secure_cookie,
         dummy_password_hash: Arc::from(dummy_password_hash),
+        hash_slots: Arc::new(Semaphore::new(4)),
     })
 }
 
@@ -149,11 +155,17 @@ async fn register(
 
     enforce_rate_limit(&state, "register", &email, 5).await?;
 
+    let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| {
+        ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé. Réessaie dans un instant.")
+    })?;
     let password = input.password;
-    let password_hash = tokio::task::spawn_blocking(move || hash_password(&password))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?;
+    let password_hash = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        hash_password(&password)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
 
     let user_id = Uuid::new_v4();
     let token = create_session_token();
@@ -254,10 +266,16 @@ async fn login(
         None => (state.dummy_password_hash.to_string(), None),
     };
 
+    let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| {
+        ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé. Réessaie dans un instant.")
+    })?;
     let password = input.password;
-    let valid = tokio::task::spawn_blocking(move || verify_password(&password, &candidate_hash))
-        .await
-        .map_err(|_| ApiError::internal())?;
+    let valid = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        verify_password(&password, &candidate_hash)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?;
 
     let user = match (valid, user) {
         (true, Some(user)) => user,
@@ -273,12 +291,11 @@ async fn login(
     let token_hash = hash_session_token(&token);
     sqlx::query(
         "INSERT INTO sessions (id, user_id, token_hash, expires_at) \
-         VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 second'))",
+         VALUES ($1, $2, $3, NOW() + INTERVAL '30 days')",
     )
     .bind(Uuid::new_v4())
     .bind(user.id)
     .bind(token_hash)
-    .bind(SESSION_SECONDS as f64)
     .execute(&state.pool)
     .await
     .map_err(|_| ApiError::internal())?;
