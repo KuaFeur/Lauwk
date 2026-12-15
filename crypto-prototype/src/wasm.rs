@@ -1,4 +1,3 @@
-use argon2::password_hash::rand_core::OsRng as PasswordHashOsRng;
 use openmls_libcrux_crypto::Provider;
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
