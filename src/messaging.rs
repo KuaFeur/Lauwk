@@ -320,7 +320,16 @@ async fn create_device(State(state):State<MessagingState>,headers:HeaderMap,Json
     sqlx::query("INSERT INTO device_key_bundles(device_id,protocol_version,bundle) VALUES($1,$2,$3)")
         .bind(input.id).bind(input.protocol_version).bind(&bundle).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     tx.commit().await.map_err(|_|ApiError::internal())?;
-    Ok((StatusCode::CREATED,Json(DeviceItem{id:input.id,label:label.to_owned(),protocol_version:input.protocol_version,bundle:URL_SAFE_NO_PAD.encode(bundle),created_at:String::new(),last_seen_at:String::new()})))
+    let row=sqlx::query("SELECT created_at::text AS created_at,last_seen_at::text AS last_seen_at FROM devices WHERE id=$1")
+        .bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    Ok((StatusCode::CREATED,Json(DeviceItem{
+        id:input.id,
+        label:label.to_owned(),
+        protocol_version:input.protocol_version,
+        bundle:URL_SAFE_NO_PAD.encode(bundle),
+        created_at:row.try_get("created_at").map_err(|_|ApiError::internal())?,
+        last_seen_at:row.try_get("last_seen_at").map_err(|_|ApiError::internal())?,
+    })))
 }
 
 async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
