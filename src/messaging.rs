@@ -735,7 +735,9 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
     if !valid{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable."));}
     sqlx::query("INSERT INTO message_reactions(id,message_id,actor_user_id,actor_device_id,client_reaction_id,envelope) VALUES($1,$2,$3,$4,$1,$5)")
         .bind(input.id).bind(message_id).bind(user_id).bind(input.device_id).bind(envelope.clone()).execute(&state.pool).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Réaction déjà envoyée.")}else{ApiError::internal()})?;
-    Ok((StatusCode::CREATED,Json(ReactionItem{id:input.id,actor_user_id:user_id,actor_device_id:input.device_id,envelope:URL_SAFE_NO_PAD.encode(envelope),created_at:String::new()})))
+    let created_at:String=sqlx::query_scalar("SELECT created_at::text FROM message_reactions WHERE id=$1")
+        .bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    Ok((StatusCode::CREATED,Json(ReactionItem{id:input.id,actor_user_id:user_id,actor_device_id:input.device_id,envelope:URL_SAFE_NO_PAD.encode(envelope),created_at})))
 }
 
 async fn remove_reaction(State(state):State<MessagingState>,Path(reaction_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
