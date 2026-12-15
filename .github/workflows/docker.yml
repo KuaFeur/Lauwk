@@ -110,6 +110,83 @@ jobs:
           login_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login.headers")"
           test -n "$login_token"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_token" | jq -e --arg username "$username" '.user.username == $username'
+      - name: Verify private conversations, message operations and encrypted attachments
+        run: |
+          set -euo pipefail
+          origin='https://lauwk.voxy-bot.xyz'
+          password="C1-ci-'quoted-password-2026"
+          register_account() {
+            local username="$1" prefix="$2"
+            local payload
+            payload="$(jq -cn --arg username "$username" --arg password "$password" '{username:$username,password:$password}')"
+            local status
+            status="$(curl --silent --show-error --output "$RUNNER_TEMP/$prefix-register.json" --dump-header "$RUNNER_TEMP/$prefix-register.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/register --header "Origin: $origin" --header 'Content-Type: application/json' --data "$payload")"
+            test "$status" = "201"
+            awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/$prefix-register.headers"
+          }
+          user1="ci_msg_${GITHUB_RUN_ID}"
+          user2="ci_peer_${GITHUB_RUN_ID}"
+          token1="$(register_account "$user1" first)"
+          token2="$(register_account "$user2" second)"
+          test -n "$token1" && test -n "$token2"
+          auth1="Cookie: lauwk_session=$token1"
+          auth2="Cookie: lauwk_session=$token2"
+          device_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+          bundle="$(printf 'public-device-bundle-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          payload="$(jq -cn --arg id "$device_id" --arg bundle "$bundle" '{id:$id,label:"CI device",protocol_version:1,bundle:$bundle}')"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/device.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/devices --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/users/$user1/devices" --header "$auth2" | jq -e --arg device "$device_id" 'any(.[]; .device_id == $device)'
+          payload="$(jq -cn --arg username "$user2" '{username:$username}')"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          conversation="$(jq -r '.id' "$RUNNER_TEMP/direct.json")"
+          message1="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+          envelope="$(printf 'opaque-ciphertext-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          payload="$(jq -cn --arg id "$message1" --arg device "$device_id" --arg envelope "$envelope" '{id:$id,device_id:$device,protocol_version:1,envelope:$envelope,reply_to_message_id:null,attachment_ids:[]}')"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/message.json" --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/messages" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          edited="$(printf 'edited-ciphertext-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          payload="$(jq -cn --arg envelope "$edited" '{protocol_version:1,envelope:$envelope}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request PATCH "http://127.0.0.1:6410/api/messages/$message1" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "204"
+          message2="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+          payload="$(jq -cn --arg id "$message2" --arg device "$device_id" --arg envelope "$envelope" --arg reply "$message1" '{id:$id,device_id:$device,protocol_version:1,envelope:$envelope,reply_to_message_id:$reply,attachment_ids:[]}')"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/reply.json" --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/messages" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          jq -e --arg reply "$message1" '.reply_to_message_id == $reply' "$RUNNER_TEMP/reply.json"
+          reaction_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+          payload="$(jq -cn --arg id "$reaction_id" --arg device "$device_id" --arg envelope "$envelope" '{id:$id,device_id:$device,envelope:$envelope}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/messages/$message2/reactions" --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/messages/$message2/reactions" --header "$auth1" | jq -e --arg id "$reaction_id" 'any(.[]; .id == $id)'
+          printf 'opaque-encrypted-attachment-fixture' > "$RUNNER_TEMP/attachment.bin"
+          file_size="$(wc -c < "$RUNNER_TEMP/attachment.bin" | tr -d ' ')"
+          file_sha="$(sha256sum "$RUNNER_TEMP/attachment.bin" | awk '{print $1}')"
+          payload="$(jq -cn --arg conversation "$conversation" --arg device "$device_id" --argjson size "$file_size" --arg sha "$file_sha" '{conversation_id:$conversation,device_id:$device,size_bytes:$size,sha256:$sha}')"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/upload.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/attachments/uploads --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          upload="$(jq -r '.id' "$RUNNER_TEMP/upload.json")"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request PUT "http://127.0.0.1:6410/api/attachments/uploads/$upload/chunks/0" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/octet-stream' --data-binary @"$RUNNER_TEMP/attachment.bin")"
+          test "$status" = "204"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/finalize.json" --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/attachments/uploads/$upload" --header "Origin: $origin" --header "$auth1")"
+          test "$status" = "200"
+          message3="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+          payload="$(jq -cn --arg id "$message3" --arg device "$device_id" --arg envelope "$envelope" --arg upload "$upload" '{id:$id,device_id:$device,protocol_version:1,envelope:$envelope,reply_to_message_id:null,attachment_ids:[$upload]}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/messages" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/attachments/$upload/chunks/0" --header "$auth2" --output "$RUNNER_TEMP/download.bin"
+          cmp "$RUNNER_TEMP/attachment.bin" "$RUNNER_TEMP/download.bin"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE "http://127.0.0.1:6410/api/reactions/$reaction_id" --header "Origin: $origin" --header "$auth2")"
+          test "$status" = "204"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE "http://127.0.0.1:6410/api/messages/$message1" --header "Origin: $origin" --header "$auth1")"
+          test "$status" = "204"
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$conversation/messages" --header "$auth2" | jq -e --arg id "$message1" 'any(.[]; .id == $id and .deleted == true)'
+          group_name="$(printf 'encrypted-group-name' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          payload="$(jq -cn --arg name "$group_name" --arg device "$device_id" --arg peer "$user2" '{name_envelope:$name,device_id:$device,members:[$peer]}')"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/group.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/group --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          jq -e '.kind == "group" and (.members | length == 2) and (.metadata_envelope != null)' "$RUNNER_TEMP/group.json"
       - name: Remove smoke-test container
         if: always()
         run: docker rm -f lauwk-smoke || true
