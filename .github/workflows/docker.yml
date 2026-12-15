@@ -62,6 +62,7 @@ jobs:
       - name: Start the bundled runtime
         run: |
           mkdir -p "$RUNNER_TEMP/lauwk-data"
+          sudo chown 1000:1000 "$RUNNER_TEMP/lauwk-data"
           docker run -d --name lauwk-smoke \
             -p 127.0.0.1:6410:6410 \
             -v "$RUNNER_TEMP/lauwk-data:/home/container/.lauwk" \
