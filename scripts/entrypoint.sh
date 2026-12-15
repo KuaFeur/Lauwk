@@ -50,7 +50,7 @@ if [[ ! -s "$PGDATA/PG_VERSION" ]]; then
   install -o postgres -g postgres -m 0600 /dev/null /run/lauwk-pg-password
   printf '%s\n' "$POSTGRES_PASSWORD" > /run/lauwk-pg-password
   gosu postgres initdb -D "$PGDATA" --username="$POSTGRES_USER" \
-    --pwfile=/run/lauwk-pg-password --auth-local=trust --auth-host=scram-sha-256
+    --pwfile=/run/lauwk-pg-password --auth-local=scram-sha-256 --auth-host=scram-sha-256
   rm -f /run/lauwk-pg-password
 else
   if [[ -s "$PASSWORD_FILE" ]]; then
