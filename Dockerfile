@@ -17,7 +17,7 @@ RUN apt-get update \
     && echo "${REDIS_SHA256}  /tmp/redis.tar.gz" | sha256sum -c - \
     && mkdir -p /usr/src/redis \
     && tar -xzf /tmp/redis.tar.gz --strip-components=1 -C /usr/src/redis \
-    && make -C /usr/src/redis -j"$(nproc)" BUILD_TLS=yes MALLOC=libc \
+    && make -C /usr/src/redis -j"$(nproc)" BUILD_WITH_MODULES=no BUILD_TLS=yes MALLOC=libc \
     && make -C /usr/src/redis install PREFIX=/out \
     && rm -rf /var/lib/apt/lists/* /tmp/redis.tar.gz /usr/src/redis
 
