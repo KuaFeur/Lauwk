@@ -1,0 +1,52 @@
+{
+  "_comment": "Lauwk web landing and application entrypoint — Pelican egg",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": "https://raw.githubusercontent.com/KuaFeur/Lauwk/main/egg/egg-lauwk-web.json"
+  },
+  "exported_at": "2026-12-15T00:00:00+0000",
+  "name": "Lauwk Web",
+  "author": "KuaFeur",
+  "description": "Lauwk Rust web service. Serves the public landing page at / and the messaging application entrypoint at /app.",
+  "features": [],
+  "docker_images": {
+    "Lauwk latest": "ghcr.io/kuafeur/lauwk:latest"
+  },
+  "file_denylist": [],
+  "startup": "/usr/local/bin/lauwk",
+  "config": {
+    "files": "{}",
+    "startup": "{\n  \"done\": \"Lauwk web server listening\"\n}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\n# The application is delivered as a prebuilt immutable Docker image.\n# No files need to be installed into /mnt/server.\nexit 0",
+      "container": "ghcr.io/parkervcp/yolks:debian",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "HTTP Port",
+      "description": "Port listened to by the Lauwk web process. Match this to the server's primary allocation.",
+      "env_variable": "PORT",
+      "default_value": "8080",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|integer|between:1024,65535",
+      "field_type": "text"
+    },
+    {
+      "name": "Rust log filter",
+      "description": "Logging verbosity. Avoid enabling verbose request logging in production unless needed.",
+      "env_variable": "RUST_LOG",
+      "default_value": "lauwk=info,tower_http=info",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|max:128",
+      "field_type": "text"
+    }
+  ]
+}
