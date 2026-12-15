@@ -141,12 +141,12 @@ async fn main() {
         .map(|value| !value.eq_ignore_ascii_case("false"))
         .unwrap_or(true);
     let data_dir = env::var("DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from("/home/container/.lauwk"));
-    let messaging_state = messaging::MessagingState::initialize(pool.clone(), public_origin.clone(), data_dir)
-        .await
-        .expect("initialize messaging storage");
-    let auth_state = auth::initialize(pool, public_origin, secure_cookie)
+    let auth_state = auth::initialize(pool.clone(), public_origin.clone(), secure_cookie)
         .await
         .expect("initialize authentication schema");
+    let messaging_state = messaging::MessagingState::initialize(pool, public_origin, data_dir)
+        .await
+        .expect("initialize messaging storage");
 
     let app = Router::new()
         .route("/", get(landing))
