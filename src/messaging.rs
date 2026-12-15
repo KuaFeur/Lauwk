@@ -15,11 +15,12 @@ use std::{
     sync::Arc,
 };
 use tokio::{fs, io::AsyncReadExt};
+use tower_http::set_header::SetResponseHeaderLayer;
 use uuid::Uuid;
 
 const MAX_ENVELOPE: usize = 1_048_576;
 const MAX_REACTION_ENVELOPE: usize = 4_096;
-const MAX_ATTACHMENT: i64 = 500 * 1024 * 1024;
+const MAX_ATTACHMENT: i64 = 500_000_000;
 const CHUNK_SIZE: usize = 4 * 1024 * 1024;
 const MAX_GROUP_MEMBERS: usize = 100;
 const MESSAGE_PAGE_SIZE: i64 = 50;
@@ -202,6 +203,10 @@ pub fn router(state: MessagingState) -> Router {
         .route("/attachments/uploads/:id/chunks/:index", put(upload_chunk))
         .route("/attachments/:id/chunks/:index", get(download_chunk))
         .layer(axum::extract::DefaultBodyLimit::max(CHUNK_SIZE + 1024))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        ))
         .with_state(state)
 }
 
@@ -478,9 +483,31 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
 async fn delete_message(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
-    let result=sqlx::query("UPDATE encrypted_messages m SET envelope=decode('00','hex'),deleted_at=NOW(),edited_at=NULL WHERE m.id=$1 AND m.sender_user_id=$2 AND m.deleted_at IS NULL AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL)")
-        .bind(message_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
-    if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou suppression non autorisée."));}
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let conversation_id: Uuid = sqlx::query_scalar(
+        "UPDATE encrypted_messages m SET envelope=decode('00','hex'),deleted_at=NOW(),edited_at=NULL \
+         WHERE m.id=$1 AND m.sender_user_id=$2 AND m.deleted_at IS NULL \
+         AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL) \
+         RETURNING m.conversation_id"
+    )
+    .bind(message_id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
+    .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou suppression non autorisée."))?;
+    let attachment_ids: Vec<Uuid> = sqlx::query_scalar("SELECT attachment_id FROM message_attachments WHERE message_id=$1")
+        .bind(message_id).fetch_all(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM message_reactions WHERE message_id=$1")
+        .bind(message_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM message_attachments WHERE message_id=$1")
+        .bind(message_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    for attachment_id in &attachment_ids {
+        sqlx::query("UPDATE attachments SET state='deleted' WHERE id=$1")
+            .bind(attachment_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    }
+    sqlx::query("UPDATE conversations SET updated_at=NOW() WHERE id=$1")
+        .bind(conversation_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    for attachment_id in attachment_ids {
+        let _ = fs::remove_dir_all(state.attachment_dir(attachment_id)).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -597,7 +624,15 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
     let expected:Vec<u8>=row.try_get("expected_sha256").map_err(|_|ApiError::internal())?;
     let state_value:String=row.try_get("state").map_err(|_|ApiError::internal())?;
     let alive:bool=row.try_get("alive").map_err(|_|ApiError::internal())?;
-    if state_value=="ready"{tx.commit().await.map_err(|_|ApiError::internal())?;return Err(ApiError::new(StatusCode::CONFLICT,"Transfert déjà finalisé."));}
+    if state_value=="ready" {
+        tx.commit().await.map_err(|_| ApiError::internal())?;
+        return Ok(Json(AttachmentChunk {
+            attachment_id: id,
+            chunk_index: -1,
+            byte_length: size as i32,
+            sha256: hex(&expected),
+        }));
+    }
     if state_value!="uploading"||!alive{return Err(ApiError::new(StatusCode::CONFLICT,"Transfert expiré."));}
     let chunks=sqlx::query("SELECT chunk_index,byte_length FROM attachment_chunks WHERE attachment_id=$1 ORDER BY chunk_index")
         .bind(id).fetch_all(&mut *tx).await.map_err(|_|ApiError::internal())?;
