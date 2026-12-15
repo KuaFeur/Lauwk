@@ -13,6 +13,10 @@ const LANDING: &str = include_str!("../web/index.html");
 const CSS: &str = include_str!("../web/styles.css");
 const MOTION: &str = include_str!("../web/motion.js");
 const LOGO: &str = include_str!("../assets/lauwk-logo.svg");
+const LEGAL_CSS: &str = include_str!("../web/legal.css");
+const LEGAL_NOTICES: &str = include_str!("../web/mentions-legales.html");
+const PRIVACY: &str = include_str!("../web/confidentialite.html");
+const TERMS: &str = include_str!("../web/conditions.html");
 
 async fn landing() -> Html<&'static str> {
     Html(LANDING)
@@ -48,6 +52,13 @@ async fn logo() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str
     )
 }
 
+async fn legal_css() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, header::HeaderValue::from_static("text/css; charset=utf-8"))], LEGAL_CSS)
+}
+async fn legal_notices() -> Html<&'static str> { Html(LEGAL_NOTICES) }
+async fn privacy() -> Html<&'static str> { Html(PRIVACY) }
+async fn terms() -> Html<&'static str> { Html(TERMS) }
+
 async fn health() -> (StatusCode, &'static str) {
     (StatusCode::OK, "ok\n")
 }
@@ -65,6 +76,10 @@ async fn main() {
         .route("/assets/styles.css", get(styles))
         .route("/assets/motion.js", get(motion))
         .route("/assets/lauwk-logo.svg", get(logo))
+        .route("/assets/legal.css", get(legal_css))
+        .route("/mentions-legales", get(legal_notices))
+        .route("/confidentialite", get(privacy))
+        .route("/conditions", get(terms))
         .route("/healthz", get(health))
         .layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static("x-content-type-options"),
