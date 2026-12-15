@@ -7,15 +7,17 @@
 **Website:** [https://lauwk.voxy-bot.xyz](https://lauwk.voxy-bot.xyz)
 
 - **/** — public landing page.
-- **/app** — pseudonym-based account registration and login; private messaging is under development.
+- **/app** — pseudonym-based account registration and login; messaging interface is under development.
 
 Lauwk is an open-source, privacy-focused messaging project for private one-to-one conversations and invitation-only groups. It is not a public social network: there are no public feeds, channels or content discovery.
 
 ## Project status
 
-The public landing page and legal-information pages are served by Rust/Axum. The initial account foundation (pseudonym-only registration, login, logout and sessions) is implemented. The first private-messaging database migration now defines devices, public key-bundle storage, private conversations, membership and opaque encrypted-message envelopes; messaging APIs and client-side cryptography are not yet implemented. The project is developed web-first; native and desktop clients are planned after the web application is stable.
+The public landing page, legal-information pages and pseudonym-only account/session API are implemented. The server-side private-messaging transport API now supports direct/group conversation creation, device registration/revocation, opaque message envelopes, edits, deletion tombstones, replies, opaque reactions and resumable attachment transfers up to 500 MB. These are server APIs only; the web messaging UI and client-side cryptographic protocol are not integrated yet.
 
-The project aims for end-to-end encryption by default, strong account and device security, data minimisation, and no advertising or behavioural tracking. These are engineering goals, not claims that those protections are already implemented.
+Lauwk aims for end-to-end encryption by default, post-quantum key establishment and post-compromise recovery. These are requirements, not current security claims. The server API cannot verify that client-supplied opaque bytes are actually encrypted.
+
+The project is developed web-first; native and desktop clients are planned only after the web application is stable.
 
 ## Runtime stack
 
@@ -25,9 +27,9 @@ The published Docker image bundles the following processes:
 - PostgreSQL **19**, listening only on `127.0.0.1:5432`.
 - Redis **8.12.2**, listening only on `127.0.0.1:6379`.
 
-PostgreSQL and Redis are private to the container and are not exposed as Docker ports. The entrypoint initializes both stores on first start, waits for readiness, and supervises all three processes. The application receives `DATABASE_URL` and `REDIS_URL` for future development. The current landing page does not yet use either database.
+PostgreSQL and Redis are private to the container and are not exposed as Docker ports. The entrypoint initializes both stores on first start, waits for readiness, and supervises all three processes. The application receives `DATABASE_URL` and `REDIS_URL`; Redis is not yet used by messaging APIs.
 
-Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a persistent volume when running the image outside Pelican. The application database role and separate PostgreSQL administrator credential are generated on first start. Their secrets are stored in mode-0600 files in the persistent data directory and reused on later starts. The application receives only the restricted role's `DATABASE_URL`, never the administrator credential.
+Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a persistent volume when running the image outside Pelican. It contains PostgreSQL data, Redis data and attachment chunk files under `attachments/`. Back up the database and attachment directory consistently. The application database role and separate PostgreSQL administrator credential are generated on first start. Their secrets are stored in mode-0600 files in the persistent data directory.
 
 ## Principles
 
@@ -43,31 +45,20 @@ Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a p
 | Route | Purpose | Status |
 | --- | --- | --- |
 | `/` | Public landing page | Available |
-| `/app` | Account registration and login | Available (messaging pending) |
+| `/app` | Account registration and login | Available (messaging UI pending) |
 | `/mentions-legales` | Legal notice | Provisional; publisher details must be completed |
-| `/confidentialite` | Privacy information | Provisional; must be finalized before accounts or messaging |
+| `/confidentialite` | Privacy information | Provisional; must be finalized before service launch |
 | `/conditions` | Terms | Provisional; must be finalized before service launch |
 | `/healthz` | Container health check | Available |
 
-The `/app` route is a sign-in surface, not an authorization boundary. Every future API, WebSocket and private conversation resource must enforce authentication and conversation-level authorization independently.
-
-## Development
-
-Requirements: Rust stable with edition 2024 support and a PostgreSQL 19 database.
-
-Set DATABASE_URL to a restricted application database role, PUBLIC_ORIGIN to the exact browser origin, and COOKIE_SECURE=true when using HTTPS. The application applies embedded SQLx migrations at startup.
-
-```sh
-DATABASE_URL='postgresql://lauwk:password@127.0.0.1:5432/lauwk' PUBLIC_ORIGIN='http://localhost:6410' COOKIE_SECURE=false cargo run
-```
-
-The standalone Rust development command runs only the web process and requires PostgreSQL to be started separately. For the complete bundled runtime, build and run the Docker image.
+The messaging API is authenticated and checks conversation membership independently of the web route. Its current server implementation is not proof of end-to-end encryption.
 
 ## Documentation
 
 - [Pelican deployment and database persistence](docs/DEPLOY_PELICAN.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Authentication and account security](docs/AUTHENTICATION.md)
+- [Private messaging transport and API](docs/PRIVATE_MESSAGING.md)
 - [Threat model](docs/THREAT_MODEL.md)
 - [Cryptography requirements](docs/CRYPTOGRAPHY.md)
 - [Privacy design](docs/PRIVACY.md)
@@ -82,4 +73,4 @@ Lauwk is distributed under the MIT License. See [LICENSE](LICENSE).
 
 ## Security status
 
-Lauwk is not a production messaging service. The messaging migration is transport groundwork only. No end-to-end encryption, post-quantum security or independent security audit is claimed until the complete protocol and client implementation have been implemented, tested and reviewed.
+Lauwk is not a production messaging service. The current API is transport groundwork only. No end-to-end encryption, post-quantum security or independent security audit is claimed until the complete client protocol and implementation have been implemented, tested and reviewed.
