@@ -76,7 +76,10 @@ impl ApiError {
     }
 
     fn internal() -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "Une erreur interne est survenue.")
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Une erreur interne est survenue.",
+        )
     }
 }
 
@@ -84,13 +87,14 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut response = (
             self.status,
-            Json(ErrorResponse { error: self.message }),
+            Json(ErrorResponse {
+                error: self.message,
+            }),
         )
             .into_response();
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        );
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         response
     }
 }
@@ -102,7 +106,9 @@ pub async fn initialize(
 ) -> Result<AuthState, Box<dyn std::error::Error + Send + Sync>> {
     let origin = public_origin.trim_end_matches('/').to_owned();
     let Some((scheme, authority)) = origin.split_once("://") else {
-        return Err("PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into());
+        return Err(
+            "PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into(),
+        );
     };
     let local_http = scheme == "http"
         && (authority == "localhost"
@@ -111,17 +117,20 @@ pub async fn initialize(
             || authority.starts_with("127.0.0.1:"));
     if !(scheme == "https" || local_http)
         || authority.is_empty()
-        || authority.chars().any(|character| matches!(character, '/' | '?' | '#' | '*'))
+        || authority
+            .chars()
+            .any(|character| matches!(character, '/' | '?' | '#' | '*'))
         || authority.chars().any(char::is_whitespace)
     {
-        return Err("PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into());
+        return Err(
+            "PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into(),
+        );
     }
 
     sqlx::migrate!("./migrations").run(&pool).await?;
 
-    let dummy_password_hash = hash_password("lauwk-dummy-password-never-used").map_err(|_| {
-        std::io::Error::other("could not initialize password hashing")
-    })?;
+    let dummy_password_hash = hash_password("lauwk-dummy-password-never-used")
+        .map_err(|_| std::io::Error::other("could not initialize password hashing"))?;
 
     Ok(AuthState {
         pool,
@@ -148,15 +157,20 @@ async fn register(
     Json(input): Json<RegisterRequest>,
 ) -> Result<Response, ApiError> {
     require_same_origin(&state, &headers)?;
-    let email = normalize_email(&input.email)
-        .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Adresse e-mail invalide."))?;
+    let email = normalize_email(&input.email).ok_or(ApiError::new(
+        StatusCode::BAD_REQUEST,
+        "Adresse e-mail invalide.",
+    ))?;
     validate_password(&input.password)?;
     let display_name = validate_display_name(&input.display_name)?;
 
     enforce_rate_limit(&state, "register", &email, 5).await?;
 
     let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| {
-        ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé. Réessaie dans un instant.")
+        ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Service momentanément occupé. Réessaie dans un instant.",
+        )
     })?;
     let password = input.password;
     let password_hash = tokio::task::spawn_blocking(move || {
@@ -228,8 +242,10 @@ async fn login(
     Json(input): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
     require_same_origin(&state, &headers)?;
-    let email = normalize_email(&input.email)
-        .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Adresse e-mail invalide."))?;
+    let email = normalize_email(&input.email).ok_or(ApiError::new(
+        StatusCode::BAD_REQUEST,
+        "Adresse e-mail invalide.",
+    ))?;
     if input.password.is_empty() || input.password.len() > PASSWORD_MAX_BYTES {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -250,13 +266,17 @@ async fn login(
 
     let (candidate_hash, user) = match row {
         Some(row) => {
-            let hash: String = row.try_get("password_hash").map_err(|_| ApiError::internal())?;
+            let hash: String = row
+                .try_get("password_hash")
+                .map_err(|_| ApiError::internal())?;
             let enabled: bool = row.try_get("enabled").map_err(|_| ApiError::internal())?;
             let user = if enabled {
                 Some(PublicUser {
                     id: row.try_get("id").map_err(|_| ApiError::internal())?,
                     email: row.try_get("email").map_err(|_| ApiError::internal())?,
-                    display_name: row.try_get("display_name").map_err(|_| ApiError::internal())?,
+                    display_name: row
+                        .try_get("display_name")
+                        .map_err(|_| ApiError::internal())?,
                 })
             } else {
                 None
@@ -267,7 +287,10 @@ async fn login(
     };
 
     let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| {
-        ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé. Réessaie dans un instant.")
+        ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Service momentanément occupé. Réessaie dans un instant.",
+        )
     })?;
     let password = input.password;
     let valid = tokio::task::spawn_blocking(move || {
@@ -304,10 +327,7 @@ async fn login(
     Ok(with_session_cookie(response, &state, &token))
 }
 
-async fn logout(
-    State(state): State<AuthState>,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
+async fn logout(State(state): State<AuthState>, headers: HeaderMap) -> Result<Response, ApiError> {
     require_same_origin(&state, &headers)?;
     if let Some(token) = session_cookie(&headers) {
         let token_hash = hash_session_token(token);
@@ -319,9 +339,7 @@ async fn logout(
     }
 
     let mut response = StatusCode::NO_CONTENT.into_response();
-    let mut cookie = format!(
-        "{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
-    );
+    let mut cookie = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
     if state.secure_cookie {
         cookie.push_str("; Secure");
     }
@@ -329,19 +347,17 @@ async fn logout(
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie).map_err(|_| ApiError::internal())?,
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
-async fn me(
-    State(state): State<AuthState>,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    let token = session_cookie(&headers)
-        .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
+async fn me(State(state): State<AuthState>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let token = session_cookie(&headers).ok_or(ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "Authentification requise.",
+    ))?;
     let token_hash = hash_session_token(token);
 
     let row = sqlx::query(
@@ -361,14 +377,15 @@ async fn me(
     let user = PublicUser {
         id: row.try_get("id").map_err(|_| ApiError::internal())?,
         email: row.try_get("email").map_err(|_| ApiError::internal())?,
-        display_name: row.try_get("display_name").map_err(|_| ApiError::internal())?,
+        display_name: row
+            .try_get("display_name")
+            .map_err(|_| ApiError::internal())?,
     };
 
     let mut response = (StatusCode::OK, Json(UserResponse { user })).into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
@@ -443,10 +460,12 @@ fn normalize_email(value: &str) -> Option<String> {
         || local.starts_with('.')
         || local.ends_with('.')
         || local.contains("..")
-        || local.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
-        || domain.bytes().any(|b| {
-            !(b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        })
+        || local
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        || domain
+            .bytes()
+            .any(|b| !(b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
         || domain.starts_with('.')
         || domain.ends_with('.')
         || domain.contains("..")
@@ -491,9 +510,11 @@ fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error>
 }
 
 fn verify_password(password: &str, encoded_hash: &str) -> bool {
-    PasswordHash::new(encoded_hash)
-        .ok()
-        .is_some_and(|parsed| argon2id().verify_password(password.as_bytes(), &parsed).is_ok())
+    PasswordHash::new(encoded_hash).ok().is_some_and(|parsed| {
+        argon2id()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok()
+    })
 }
 
 fn create_session_token() -> String {
@@ -529,10 +550,9 @@ fn with_session_cookie(mut response: Response, state: &AuthState, token: &str) -
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie).expect("generated session cookie is valid"),
     );
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
