@@ -15,7 +15,7 @@ The first successful GitHub Actions publish creates the GHCR package. Set its pa
 1. Open Pelican Admin → Eggs → Import.
 2. Upload `egg/egg-lauwk-web.json`.
 3. Create a server using the **Lauwk Web** egg.
-4. Allocate one TCP port and set the egg's `HTTP Port` variable to that exact port (default: `8080`).
+4. Allocate one TCP port and set the egg's `HTTP Port` variable to that exact port (default: `1984`).
 5. Select the `Lauwk latest` image and start the server.
 
 The image listens on `0.0.0.0:$PORT`. Point the reverse proxy for `lauwk.voxy-bot.xyz` at the allocated node address and port. Configure TLS at the reverse proxy / Cloudflare layer.
