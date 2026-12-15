@@ -7,7 +7,7 @@
 **Website:** [https://lauwk.voxy-bot.xyz](https://lauwk.voxy-bot.xyz)
 
 - **/** — public landing page.
-- **/app** — account registration and login; private messaging is under development.
+- **/app** — pseudonym-based account registration and login; private messaging is under development.
 
 Lauwk is an open-source, privacy-focused messaging project for private one-to-one conversations and invitation-only groups. It is not a public social network: there are no public feeds, channels or content discovery.
 
