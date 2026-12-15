@@ -1,0 +1,58 @@
+# Lauwk Proprietary Source-Available License
+
+Version 1.0 — 15 December 2026
+
+Copyright (c) 2026 KuaFeur and the respective rights holders.
+
+All rights reserved.
+
+## 1. Scope
+
+This license applies to the source code, documentation, design files and other materials in this repository, except where a file or component is accompanied by a different license or notice. Third-party components remain subject to their own licenses.
+
+## 2. Public access
+
+You may view and read this repository. You may use GitHub's features to inspect the source and submit issues or contributions.
+
+No other permission is granted by making this repository public. In particular, except for the limited permissions expressly stated in this license or required by applicable law, you may not:
+
+- use, run, deploy, host or make the software available as a service;
+- copy, reproduce, modify, adapt, translate or create derivative works;
+- distribute, publish, sublicense, sell, rent or otherwise commercially exploit the software or derivative works;
+- use the software, in whole or in part, to build, operate or offer a competing product or service.
+
+These restrictions apply to personal, non-commercial and commercial use alike.
+
+## 3. Contributions
+
+You may submit patches, pull requests and other contributions through the repository's contribution process. Submission does not itself grant you permission to use, distribute or exploit the project outside that process.
+
+Contributions are accepted only under the terms of the [Lauwk Contributor License Agreement](CLA.md). Do not submit material you do not have the right to license under that agreement.
+
+## 4. Limited review permission
+
+A reviewer may temporarily download, reproduce and modify a contribution solely to evaluate, test and discuss a proposed contribution within the project's review process. This permission does not authorize publication, deployment, redistribution or other exploitation.
+
+## 5. No trademark license
+
+This license does not grant rights to use the Lauwk name, logos, mascots or other trademarks, except as strictly necessary to identify the unmodified project when discussing it.
+
+## 6. No warranty
+
+The software and materials are provided "as is", to the maximum extent permitted by applicable law. The rights holders disclaim warranties and liability to the extent permitted by law.
+
+## 7. Termination
+
+Any permission granted under this license terminates automatically if you materially breach its terms. Sections which by their nature should survive termination remain effective.
+
+## 8. Applicable law and rights
+
+This license is subject to applicable mandatory law. Nothing in it limits rights that cannot legally be waived or restricted.
+
+## 9. Permission requests
+
+For written permission beyond the scope of this license, contact the project maintainer through the official project channels.
+
+---
+
+**This is a source-available proprietary license, not an open-source license approved by the Open Source Initiative.**
