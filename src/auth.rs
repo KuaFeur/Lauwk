@@ -256,7 +256,7 @@ async fn login(
     if input.password.is_empty() || input.password.len() > PASSWORD_MAX_BYTES {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
-            "Adresse e-mail ou mot de passe incorrect.",
+            "Pseudonyme ou mot de passe incorrect.",
         ));
     }
 
@@ -408,10 +408,10 @@ fn require_same_origin(state: &AuthState, headers: &HeaderMap) -> Result<(), Api
 async fn enforce_rate_limit(
     state: &AuthState,
     action: &str,
-    email: &str,
+    username: &str,
     limit: i64,
 ) -> Result<(), ApiError> {
-    let bucket = Sha256::digest(format!("{action}:{email}").as_bytes()).to_vec();
+    let bucket = Sha256::digest(format!("{action}:{username}").as_bytes()).to_vec();
     let attempts: i64 = sqlx::query_scalar(
         "INSERT INTO auth_rate_limits (bucket_hash, window_started_at, attempts) \
          VALUES ($1, NOW(), 1) \
