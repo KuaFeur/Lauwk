@@ -1,3 +1,5 @@
+pub mod snapshot;
+
 //! Isolated feasibility tests for the draft full-post-quantum MLS ciphersuite.
 //! This crate is not linked into the Lauwk server or web client.
 
