@@ -28,19 +28,23 @@ Signal's PQXDH, ML-KEM Braid and Triple Ratchet specifications are primary desig
 
 ## Candidate assessment: OpenMLS
 
-OpenMLS is now the leading MIT-compatible candidate for a unified 1:1 and group protocol because MLS supports groups from two members upward, has a Rust implementation, and has an independent SRLabs audit. The May 2026 audit reported eight findings, including one High; seven fixes were merged, while one Low issue was still being addressed in the audit publication. The full report and current upstream remediation state must be reviewed before adoption.
+OpenMLS is the leading MIT-compatible candidate for a unified direct and group protocol: MLS supports groups from two members upward, the implementation is Rust, and it has an independent SRLabs audit. The May 2026 audit reported eight findings, including one High; seven fixes were merged and one Low issue was still being addressed in the published summary. That audit covered earlier releases, not the current 0.10 release candidate.
 
-OpenMLS's optional libcrux provider has an experimental X-Wing ciphersuite (`MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`, provisional code point 0x004D). X-Wing combines ML-KEM-768 with X25519 for hybrid confidentiality, but the suite is experimental and lacks an IANA code point. Its authentication signature remains Ed25519, so it is not fully post-quantum authenticated. The standard interoperable OpenMLS suites remain classical.
+The current OpenMLS main branch advertises version `0.10.0-rc.1` and an opt-in `draft-ietf-mls-pq-ciphersuites` feature. Its libcrux provider includes draft suites using standardized ML-KEM and ML-DSA, including:
+- `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`: pure post-quantum ML-KEM-1024 + ML-DSA-87, AES-256-GCM and SHA-512 (the highest-strength candidate exposed by that provider).
+- `MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44`: hybrid ML-KEM-768 + X25519 key establishment with ML-DSA-44 signatures.
 
-OpenMLS builds for WebAssembly, but its own platform documentation distinguishes tested native targets from targets that are built but not fully tested. Browser storage, persistent ratchet/group state, secure key erasure and multi-device state synchronization still require a dedicated implementation and review.
+This is materially closer to Lauwk's full post-quantum requirement than the earlier experimental X-Wing suite, which used Ed25519 signatures. However, the pure-PQ suites are still behind an IETF draft feature, OpenMLS 0.10 is a release candidate, and the libcrux dependencies are pre-1.0 releases. The independent audit of earlier OpenMLS releases does not certify these new suites or provider versions. The draft suite identifiers are not a guarantee of interoperability with other implementations.
 
-**Decision:** evaluate OpenMLS seriously as the MIT-compatible base, but do not integrate its experimental X-Wing suite into a production release or describe the result as fully post-quantum until the suite is standardized/interoperable, post-quantum authentication is addressed, the remaining audit item is resolved, and browser persistence has been validated.
+OpenMLS can build for WebAssembly with its `js` feature, but the application still needs a durable browser storage provider, safe persistence of MLS state, crash-consistent commits, key backup/recovery and multi-device synchronization. Its asynchronous storage operations are explicitly not cancel-safe without transaction/rollback handling.
+
+**Decision:** use OpenMLS as the primary candidate for a prototype and interoperability evaluation, not yet as a production dependency. Prefer the pure ML-KEM-1024 + ML-DSA-87 suite if it becomes standardized, audited and interoperable. Do not silently fall back to a classical suite. Before release, review the exact audit scope, resolve all findings, verify the draft's final wire format and test browser storage and crash recovery.
 
 References:
-- [OpenMLS repository and supported suites](https://github.com/openmls/openmls)
-- [OpenMLS post-quantum X-Wing notes](https://blog.openmls.tech/posts/2024-04-11-pq-openmls/)
+- [OpenMLS repository and current feature list](https://github.com/openmls/openmls)
 - [OpenMLS independent SRLabs audit summary, May 2026](https://blog.phoenixrd.com/openmls-independent-security-audit/)
 - [IETF post-quantum MLS ciphersuite draft](https://datatracker.ietf.org/doc/html/draft-ietf-mls-pq-ciphersuites/)
+- [OpenMLS user manual and supported platforms](https://book.openmls.tech/introduction.html)
 
 ## Dependency and licensing assessment
 
