@@ -45,7 +45,7 @@ The server is not trusted with conversation plaintext or private encryption keys
 
 ## 4. Current bundled runtime
 
-The initial Docker image runs Lauwk, PostgreSQL 19 and Redis 8.12.2 in one container. PostgreSQL and Redis bind only to `127.0.0.1`; only the HTTP service port is exposed. Each database process runs under its own unprivileged system account. The data directory and generated PostgreSQL password are persistent and must be included in access-control, backup and incident-response procedures.
+The initial Docker image runs Lauwk, PostgreSQL 19 and Redis 8.12.2 in one container. PostgreSQL and Redis bind only to `127.0.0.1`; only the HTTP service port is exposed. All bundled processes run under the unprivileged Pelican container user; PostgreSQL and Redis bind only to loopback. The data directory and generated PostgreSQL password are persistent and must be included in access-control, backup and incident-response procedures.
 
 This packaging choice does not make the database contents encrypted at rest. Host access, volume permissions, backup encryption and restore testing remain operational requirements. A larger deployment should consider separating database services from the web process.
 
