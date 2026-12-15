@@ -1,4 +1,5 @@
 mod auth;
+mod messaging;
 
 use axum::{
     Router,
@@ -139,6 +140,8 @@ async fn main() {
     let secure_cookie = env::var("COOKIE_SECURE")
         .map(|value| !value.eq_ignore_ascii_case("false"))
         .unwrap_or(true);
+    let data_dir = env::var("DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from("/home/container/.lauwk"));
+    let messaging_state = messaging::MessagingState::new(pool.clone(), public_origin.clone(), data_dir);
     let auth_state = auth::initialize(pool, public_origin, secure_cookie)
         .await
         .expect("initialize authentication schema");
@@ -158,6 +161,7 @@ async fn main() {
         .route("/conditions", get(terms))
         .route("/healthz", get(health))
         .nest("/api/auth", auth::router(auth_state))
+        .nest("/api", messaging::router(messaging_state))
         .layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static("x-content-type-options"),
             HeaderValue::from_static("nosniff"),
