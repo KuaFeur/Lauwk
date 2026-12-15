@@ -1,13 +1,13 @@
 {
-  "_comment": "Lauwk web landing and application entrypoint — Pelican egg",
+  "_comment": "Lauwk web and application runtime with embedded PostgreSQL 19 and Redis 8 — Pelican egg",
   "meta": {
     "version": "PTDL_v2",
     "update_url": "https://raw.githubusercontent.com/KuaFeur/Lauwk/main/egg/egg-lauwk-web.json"
   },
   "exported_at": "2026-12-15T00:00:00+0000",
-  "name": "Lauwk Web",
+  "name": "Lauwk",
   "author": "KuaFeur",
-  "description": "Lauwk Rust web service. Serves the public landing page at / and the messaging application entrypoint at /app.",
+  "description": "Lauwk Rust web service with private application entrypoint, embedded PostgreSQL 19 and Redis 8. Database services remain bound to localhost.",
   "features": [],
   "docker_images": {
     "Lauwk latest": "ghcr.io/kuafeur/lauwk:latest"
@@ -22,7 +22,7 @@
   },
   "scripts": {
     "installation": {
-      "script": "#!/bin/bash\n# The application is delivered as a prebuilt immutable Docker image.\n# No files need to be installed into /mnt/server.\nexit 0",
+      "script": "#!/bin/bash\n# The application and its local database services are delivered in the immutable Docker image.\nexit 0",
       "container": "ghcr.io/parkervcp/yolks:debian",
       "entrypoint": "bash"
     }
@@ -30,7 +30,7 @@
   "variables": [
     {
       "name": "HTTP Port",
-      "description": "Port listened to by the Lauwk web process. Match this to the server's primary allocation.",
+      "description": "Public Lauwk web port. Keep the primary allocation mapped to this port.",
       "env_variable": "PORT",
       "default_value": "6410",
       "user_viewable": true,
@@ -40,12 +40,52 @@
     },
     {
       "name": "Rust log filter",
-      "description": "Logging verbosity. Avoid enabling verbose request logging in production unless needed.",
+      "description": "Logging verbosity for the Lauwk web process.",
       "env_variable": "RUST_LOG",
       "default_value": "lauwk=info,tower_http=info",
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string|max:128",
+      "field_type": "text"
+    },
+    {
+      "name": "PostgreSQL username",
+      "description": "Initial PostgreSQL application role. Changing it after database initialization does not rename the existing role.",
+      "env_variable": "POSTGRES_USER",
+      "default_value": "lauwk",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|regex:/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/",
+      "field_type": "text"
+    },
+    {
+      "name": "PostgreSQL database",
+      "description": "Database created on first startup.",
+      "env_variable": "POSTGRES_DB",
+      "default_value": "lauwk",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|regex:/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/",
+      "field_type": "text"
+    },
+    {
+      "name": "PostgreSQL password",
+      "description": "Optional initial password. If empty, a random password is generated and persisted in the data volume. Use 16-128 URL-safe characters.",
+      "env_variable": "POSTGRES_PASSWORD",
+      "default_value": "",
+      "user_viewable": false,
+      "user_editable": true,
+      "rules": "nullable|string|min:16|max:128",
+      "field_type": "text"
+    },
+    {
+      "name": "Persistent data directory",
+      "description": "Directory for PostgreSQL and Redis data. Keep this inside the Pelican server volume.",
+      "env_variable": "DATA_DIR",
+      "default_value": "/home/container/.lauwk",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|string|max:255",
       "field_type": "text"
     }
   ]
