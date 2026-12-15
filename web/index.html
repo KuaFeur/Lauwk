@@ -3,96 +3,80 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#092b29">
+  <meta name="theme-color" content="#102d29">
   <meta name="description" content="Lauwk. La confidentialité est un droit. Une messagerie privée, pensée pour vos conversations et vos groupes.">
   <title>Lauwk — La confidentialité est un droit.</title>
   <link rel="icon" href="/assets/lauwk-logo.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Sora:wght@400;500;600;700;800&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/styles.css?v=20261215-2">
-  <script src="/assets/motion.js?v=20261215-2" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=20261215-3">
+  <script src="/assets/motion.js?v=20261215-3" defer></script>
 </head>
 <body>
   <div class="scroll-progress" aria-hidden="true"></div>
   <header class="site-header">
     <a class="brand" href="/" aria-label="Lauwk, accueil"><img src="/assets/lauwk-logo.svg" alt=""><span>lauwk</span></a>
     <nav aria-label="Navigation principale">
-      <a href="#philosophie">Philosophie</a>
-      <a href="#principes">Nos principes</a>
-      <a class="header-link" href="#fin">Découvrir <span class="material-symbols-rounded">north_east</span></a>
+      <a href="#vision">La vision</a><a href="#principes">Les principes</a><a class="nav-cta" href="#fin">À propos <span class="material-symbols-rounded">north_east</span></a>
     </nav>
-    <span class="header-note">PRIVATE MESSAGING / 2026</span>
+    <span class="header-index">MESSAGERIE PRIVÉE <i>—</i> 2026</span>
   </header>
 
   <main>
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-topline"><span>UN ESPACE À VOUS.</span><span class="topline-center">SANS BRUIT. SANS REGARD EXTÉRIEUR.</span><span>01 — 03</span></div>
-      <div class="hero-layout">
+    <section class="hero" id="hero-title">
+      <div class="hero-rail"><span>UN ESPACE À VOUS</span><span>CONÇU POUR RESTER PRIVÉ</span><span>01 / 03</span></div>
+      <div class="hero-main">
         <div class="hero-copy">
-          <p class="kicker"><i></i> LA MESSAGERIE, AUTREMENT</p>
-          <h1 id="hero-title">La vie privée<br>n'est pas <span>à louer.</span></h1>
-          <p class="hero-intro">La confidentialité est un droit. Vos conversations méritent un endroit où elles restent les vôtres.</p>
-          <div class="hero-bottom">
-            <a class="round-link" href="#philosophie"><span>Explorer Lauwk</span><span class="round-arrow material-symbols-rounded">arrow_downward</span></a>
-            <p>CONVERSATIONS PRIVÉES<br>GROUPES FERMÉS. POINT.</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span> LAUWK, MESSAGERIE PRIVÉE</p>
+          <h1>La vie<br>privée est<br><em>un droit.</em></h1>
+          <div class="hero-under">
+            <p>Vos conversations ne devraient appartenir qu'à vous. C'est aussi simple que ça.</p>
+            <a class="discover" href="#vision"><span>Découvrir notre vision</span><span class="material-symbols-rounded">arrow_downward</span></a>
           </div>
         </div>
-        <div class="hero-visual" data-parallax>
-          <div class="visual-index">FIG. 001 <span>YOUR PRIVATE SPACE</span></div>
-          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
-          <div class="orbit-dot"></div>
-          <div class="visual-panel">
-            <div class="panel-top"><span class="live-dot"></span><span>ESPACE PERSONNEL</span><span class="panel-lock material-symbols-rounded">lock</span></div>
-            <div class="panel-mark"><img src="/assets/lauwk-logo.svg" alt="Emblème Lauwk"></div>
-            <div class="panel-word">Lauwk<span>®</span></div>
-            <div class="panel-caption">KEEP IT BETWEEN US.</div>
-            <div class="panel-bottom"><span>PRIVATE BY DESIGN</span><span>EST. 2026</span></div>
+        <div class="hero-art" aria-label="Emblème Lauwk">
+          <div class="art-caption art-caption-top"><span>FIG. 01</span><span>PRIVATE BY DESIGN</span></div>
+          <div class="art-field">
+            <div class="art-frame"></div>
+            <div class="art-ring"></div>
+            <div class="art-disc"><img src="/assets/lauwk-logo.svg" alt="Logo Lauwk"></div>
+            <span class="art-coordinate coordinate-one">48° 51' 24.0" N</span>
+            <span class="art-coordinate coordinate-two">02° 21' 08.0" E</span>
+            <span class="art-index">L.</span>
           </div>
-          <div class="float-note note-top"><span class="material-symbols-rounded">shield_lock</span><span>VOTRE ESPACE.<br><b>VOS RÈGLES.</b></span></div>
-          <div class="float-note note-bottom"><span class="note-number">01</span><span>RIEN À<br>PROUVER.</span></div>
-          <span class="visual-cross cross-one">+</span><span class="visual-cross cross-two">+</span>
+          <div class="art-caption art-caption-bottom"><span>VOS ÉCHANGES.</span><span>VOS RÈGLES.</span></div>
         </div>
       </div>
-      <div class="hero-foot"><span>FAIT POUR LES ÉCHANGES QUI COMPTENT</span><span class="hero-foot-line"></span><span>SCROLL POUR EN SAVOIR PLUS <span class="material-symbols-rounded">south</span></span></div>
+      <div class="hero-baseline"><span>NI PUBLICITÉ. NI PROFILAGE. NI BRUIT.</span><span class="baseline-rule"></span><span>FAIT POUR LES ÉCHANGES QUI COMPTENT</span></div>
     </section>
 
-    <div class="ticker" aria-label="La confidentialité est un droit">
-      <div class="ticker-track"><span>LA CONFIDENTIALITÉ EST UN DROIT</span><b class="ticker-mark" aria-hidden="true"></b><span>NOT YOUR DATA. NOT THEIR BUSINESS.</span><b class="ticker-mark" aria-hidden="true"></b><span>LA CONFIDENTIALITÉ EST UN DROIT</span><b class="ticker-mark" aria-hidden="true"></b><span>NOT YOUR DATA. NOT THEIR BUSINESS.</span><b class="ticker-mark" aria-hidden="true"></b></div>
-    </div>
-
-    <section class="manifesto section-wrap" id="philosophie">
-      <div class="section-meta reveal"><span>02 / PHILOSOPHIE</span><span>UNE CONVICTION SIMPLE</span></div>
-      <div class="manifesto-grid">
-        <h2 class="reveal">Vos mots<br>vous <em>appartiennent.</em></h2>
-        <div class="manifesto-text reveal">
-          <span class="quote-mark">“</span>
-          <p>Parler à ses proches ne devrait pas coûter sa vie privée. Une conversation n'est pas une donnée à exploiter. Un moment partagé n'est pas un produit.</p>
-          <span class="signature">— L'IDÉE DERRIÈRE LAUWK</span>
-        </div>
+    <section class="statement" id="vision">
+      <div class="statement-side"><span>02 / LA VISION</span><span class="statement-mark">L.</span></div>
+      <div class="statement-content">
+        <p class="eyebrow"><span class="eyebrow-line"></span> UNE CONVICTION, PAS UN ARGUMENT MARKETING</p>
+        <h2>Une conversation<br>n'est <em>pas un produit.</em></h2>
+        <div class="statement-bottom"><p>Parler à ses proches ne devrait pas coûter sa vie privée. Vos messages, vos liens et vos moments ne sont pas une matière première à exploiter.</p><span class="statement-aside">KEEP IT<br>BETWEEN US.</span></div>
       </div>
-      <div class="manifesto-bottom reveal"><span class="big-asterisk" aria-hidden="true"></span><p>Moins de bruit autour de vos échanges.<br><strong>Plus de contrôle entre vos mains.</strong></p><span class="mono">PRIVACY IS NOT A FEATURE.</span></div>
     </section>
 
-    <section class="principles-section" id="principes">
-      <div class="section-wrap principles-inner">
-        <div class="section-meta reveal"><span>03 / NOS PRINCIPES</span><span>CE QUI NE SE NÉGOCIE PAS</span></div>
-        <div class="principles-heading reveal"><h2>Un espace privé.<br><em>Pour de vrai.</em></h2><p>Pas de promesses tapageuses. Des choix de conception clairs, et des engagements que l'on pourra vérifier.</p></div>
-        <div class="principle-list">
-          <article class="principle reveal"><span class="principle-no">01</span><div><h3>Vos conversations restent privées.</h3><p>Des échanges individuels et des groupes fermés. Pas de fil public, pas de chaîne ouverte, pas de place publique.</p></div><span class="principle-icon material-symbols-rounded">forum</span></article>
-          <article class="principle reveal"><span class="principle-no">02</span><div><h3>Vous n'êtes pas le produit.</h3><p>Pas de publicité, pas de vente de données, pas de profilage destiné à monétiser votre attention.</p></div><span class="principle-icon material-symbols-rounded">visibility_off</span></article>
-          <article class="principle reveal"><span class="principle-no">03</span><div><h3>La sécurité se construit.</h3><p>Une architecture pensée pour limiter les données et protéger les échanges. Les garanties techniques seront documentées, testées et vérifiables.</p></div><span class="principle-icon material-symbols-rounded">encrypted</span></article>
-        </div>
+    <section class="principles" id="principes">
+      <div class="principles-head">
+        <div><p class="eyebrow"><span class="eyebrow-line"></span> CE QUI NE SE NÉGOCIE PAS</p><h2>Le privé<br>reste <em>privé.</em></h2></div>
+        <p>Pas de promesses tapageuses. Des choix de conception clairs, et des engagements que l'on pourra vérifier.</p>
       </div>
+      <div class="principle-list">
+        <article class="principle"><span class="principle-index">01</span><div class="principle-copy"><h3>Des échanges réellement privés.</h3><p>Des conversations individuelles et des groupes fermés. Pas de fil public, pas de chaîne ouverte, pas de place publique.</p></div><span class="material-symbols-rounded principle-icon">forum</span></article>
+        <article class="principle"><span class="principle-index">02</span><div class="principle-copy"><h3>Vous n'êtes pas le produit.</h3><p>Pas de publicité, pas de vente de données, pas de profilage destiné à monétiser votre attention.</p></div><span class="material-symbols-rounded principle-icon">visibility_off</span></article>
+        <article class="principle"><span class="principle-index">03</span><div class="principle-copy"><h3>La sécurité se démontre.</h3><p>Une architecture pensée pour limiter les données. Les garanties techniques doivent être documentées, testées et vérifiables.</p></div><span class="material-symbols-rounded principle-icon">verified_user</span></article>
+      </div>
+      <div class="principles-foot"><span>LA CONFIDENTIALITÉ N'EST PAS UNE OPTION.</span><span>03 PRINCIPES FONDAMENTAUX</span></div>
     </section>
 
     <section class="closing" id="fin">
-      <div class="closing-shape" aria-hidden="true"></div>
-      <div class="section-wrap closing-inner">
-        <p class="kicker reveal"><i></i> LAUWK — EN CONSTRUCTION</p>
-        <h2 class="reveal">Gardez vos<br><em>conversations.</em></h2>
-        <div class="closing-bottom reveal"><p>La confidentialité n'est pas un luxe.<br>C'est un droit fondamental.</p><a class="round-link light-link" href="#hero-title"><span>Retour en haut</span><span class="round-arrow material-symbols-rounded">north_east</span></a></div>
-      </div>
+      <div class="closing-top"><span>LAUWK — EN CONSTRUCTION</span><span>FRANCE / 2026</span></div>
+      <div class="closing-content"><p class="eyebrow"><span class="eyebrow-line"></span> GARDEZ LE CONTRÔLE</p><h2>Vos mots.<br><em>Votre espace.</em></h2><a href="#hero-title" class="back-top"><span>Retour en haut</span><span class="material-symbols-rounded">north_east</span></a></div>
+      <div class="closing-watermark" aria-hidden="true">L.</div>
     </section>
   </main>
 
