@@ -99,11 +99,15 @@ pub async fn initialize(
     secure_cookie: bool,
 ) -> Result<AuthState, Box<dyn std::error::Error + Send + Sync>> {
     let origin = public_origin.trim_end_matches('/').to_owned();
-    if !(origin.starts_with("https://")
-        || origin.starts_with("http://localhost")
-        || origin.starts_with("http://127.0.0.1"))
-        || origin.contains('*')
-        || origin[origin.find("://").unwrap_or(0) + 3..].contains('/')
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return Err("PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into());
+    };
+    let local_http = scheme == "http"
+        && (authority.starts_with("localhost") || authority.starts_with("127.0.0.1"));
+    if !(scheme == "https" || local_http)
+        || authority.is_empty()
+        || authority.contains(['/', '?', '#', '*'])
+        || authority.chars().any(char::is_whitespace)
     {
         return Err("PUBLIC_ORIGIN must be a single HTTPS origin (HTTP is allowed for localhost).".into());
     }
@@ -180,12 +184,11 @@ async fn register(
 
     sqlx::query(
         "INSERT INTO sessions (id, user_id, token_hash, expires_at) \
-         VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 second'))",
+         VALUES ($1, $2, $3, NOW() + INTERVAL '30 days')",
     )
     .bind(Uuid::new_v4())
     .bind(user_id)
     .bind(token_hash)
-    .bind(SESSION_SECONDS as f64)
     .execute(&mut *tx)
     .await
     .map_err(|_| ApiError::internal())?;
