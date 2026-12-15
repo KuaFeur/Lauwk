@@ -13,7 +13,7 @@ Lauwk is an open-source, privacy-focused messaging project for private one-to-on
 
 ## Project status
 
-The public landing page and legal-information pages are served by Rust/Axum. The initial account foundation (registration, login, logout and sessions) is implemented; private messaging is not yet available. The project is developed web-first; native and desktop clients are planned after the web application is stable.
+The public landing page and legal-information pages are served by Rust/Axum. The initial account foundation (pseudonym-only registration, login, logout and sessions) is implemented. The first private-messaging database migration now defines devices, public key-bundle storage, private conversations, membership and opaque encrypted-message envelopes; messaging APIs and client-side cryptography are not yet implemented. The project is developed web-first; native and desktop clients are planned after the web application is stable.
 
 The project aims for end-to-end encryption by default, strong account and device security, data minimisation, and no advertising or behavioural tracking. These are engineering goals, not claims that those protections are already implemented.
 
@@ -82,4 +82,4 @@ Lauwk is distributed under the MIT License. See [LICENSE](LICENSE).
 
 ## Security status
 
-Lauwk is not a production messaging service. No end-to-end encryption, post-quantum security or independent security audit is claimed until the relevant functionality has been implemented, tested and reviewed.
+Lauwk is not a production messaging service. The messaging migration is transport groundwork only. No end-to-end encryption, post-quantum security or independent security audit is claimed until the complete protocol and client implementation have been implemented, tested and reviewed.
