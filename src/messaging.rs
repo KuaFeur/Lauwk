@@ -608,7 +608,7 @@ async fn create_upload(State(state):State<MessagingState>,headers:HeaderMap,Json
     let active:i64=sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE sender_user_id=$1 AND state='uploading' AND expires_at>NOW()")
         .bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if active>=5{return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS,"Cinq transferts simultanés maximum."));}
-    let count=((input.size_bytes as usize + CHUNK_SIZE - 1)/CHUNK_SIZE) as i32;
+    let count = (input.size_bytes as usize).div_ceil(CHUNK_SIZE) as i32;
     let id=Uuid::new_v4();
     sqlx::query("INSERT INTO attachments(id,conversation_id,sender_user_id,sender_device_id,size_bytes,chunk_size,chunk_count,expected_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
         .bind(id).bind(input.conversation_id).bind(user_id).bind(input.device_id).bind(input.size_bytes).bind(CHUNK_SIZE as i32).bind(count).bind(digest)
@@ -745,7 +745,15 @@ fn decode_envelope(encoded:&str,max:usize)->Result<Vec<u8>,ApiError>{
 fn decode_sha256(encoded:&str)->Result<Vec<u8>,ApiError>{
     if encoded.len()!=64||!encoded.bytes().all(|b|b.is_ascii_hexdigit()){return Err(ApiError::new(StatusCode::BAD_REQUEST,"Empreinte SHA-256 invalide."));}
     let mut out=Vec::with_capacity(32);
-    for pair in encoded.as_bytes().chunks_exact(2){let text=std::str::from_utf8(pair).map_err(|_|ApiError::new(StatusCode::BAD_REQUEST,"Empreinte invalide."))?;out.push(u8::from_str_radix(text,16).map_err(|_|ApiError::new(StatusCode::BAD_REQUEST,"Empreinte invalide."))?);}
+    let (pairs, _) = encoded.as_bytes().as_chunks::<2>();
+    for pair in pairs {
+        let text = std::str::from_utf8(pair)
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Empreinte invalide."))?;
+        out.push(
+            u8::from_str_radix(text, 16)
+                .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Empreinte invalide."))?,
+        );
+    }
     Ok(out)
 }
 
