@@ -230,17 +230,47 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
     })
 }
 
-async fn current_user(state: &MessagingState, headers: &HeaderMap) -> Result<Uuid, ApiError> {
-    let token = session_token(headers).ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
+async fn current_account(
+    state: &MessagingState,
+    headers: &HeaderMap,
+) -> Result<(Uuid, Vec<u8>, Option<Uuid>), ApiError> {
+    let token = session_token(headers)
+        .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
     let token_hash = Sha256::digest(token.as_bytes()).to_vec();
-    sqlx::query_scalar(
-        "SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id          WHERE s.token_hash=$1 AND s.expires_at>NOW() AND u.disabled_at IS NULL"
+    let row = sqlx::query(
+        "SELECT u.id,s.device_id FROM sessions s JOIN users u ON u.id=s.user_id \
+         WHERE s.token_hash=$1 AND s.expires_at>NOW() AND u.disabled_at IS NULL"
     )
-    .bind(token_hash)
+    .bind(&token_hash)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal())?
-    .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Session invalide ou expirée."))
+    .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Session invalide ou expirée."))?;
+    Ok((
+        row.try_get("id").map_err(|_| ApiError::internal())?,
+        token_hash,
+        row.try_get("device_id").map_err(|_| ApiError::internal())?,
+    ))
+}
+
+async fn current_user(state: &MessagingState, headers: &HeaderMap) -> Result<Uuid, ApiError> {
+    let (user_id, _, device_id) = current_account(state, headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "Enregistre cet appareil avant d'utiliser la messagerie.",
+    ))?;
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL)"
+    )
+    .bind(device_id)
+    .bind(user_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if !active {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Cet appareil a été révoqué."));
+    }
+    Ok(user_id)
 }
 
 async fn require_member(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
@@ -251,12 +281,34 @@ async fn require_member(state: &MessagingState, user_id: Uuid, conversation_id: 
     if exists { Ok(()) } else { Err(ApiError::new(StatusCode::NOT_FOUND, "Conversation introuvable.")) }
 }
 
-async fn require_device(state: &MessagingState, user_id: Uuid, device_id: Uuid) -> Result<(), ApiError> {
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL)"
+async fn require_device(
+    state: &MessagingState,
+    user_id: Uuid,
+    device_id: Uuid,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    let token = session_token(headers)
+        .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
+    let token_hash = Sha256::digest(token.as_bytes()).to_vec();
+    let bound: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions s JOIN devices d ON d.id=s.device_id \
+         WHERE s.token_hash=$1 AND s.user_id=$2 AND s.device_id=$3 \
+         AND s.expires_at>NOW() AND d.revoked_at IS NULL)"
     )
-    .bind(device_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
-    if exists { Ok(()) } else { Err(ApiError::new(StatusCode::FORBIDDEN, "Appareil invalide ou révoqué.")) }
+    .bind(token_hash)
+    .bind(user_id)
+    .bind(device_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if bound {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "L'appareil ne correspond pas à cette session ou a été révoqué.",
+        ))
+    }
 }
 
 
@@ -310,7 +362,10 @@ async fn list_devices(State(state):State<MessagingState>,headers:HeaderMap)->Res
 
 async fn create_device(State(state):State<MessagingState>,headers:HeaderMap,Json(input):Json<NewDeviceRequest>)->Result<(StatusCode,Json<DeviceItem>),ApiError>{
     require_origin(&state,&headers)?;
-    let user_id=current_user(&state,&headers).await?;
+    let (user_id, token_hash, session_device) = current_account(&state, &headers).await?;
+    if session_device.is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Cette session est déjà liée à un appareil."));
+    }
     let label=input.label.trim();
     if label.is_empty()||label.len()>48||input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Informations d'appareil invalides."));}
     let bundle=decode_envelope(&input.bundle,65536)?;
@@ -319,6 +374,11 @@ async fn create_device(State(state):State<MessagingState>,headers:HeaderMap,Json
         .bind(input.id).bind(user_id).bind(label).execute(&mut *tx).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Cet identifiant d'appareil existe déjà.")}else{ApiError::internal()})?;
     sqlx::query("INSERT INTO device_key_bundles(device_id,protocol_version,bundle) VALUES($1,$2,$3)")
         .bind(input.id).bind(input.protocol_version).bind(&bundle).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    let bound = sqlx::query("UPDATE sessions SET device_id=$1 WHERE token_hash=$2 AND user_id=$3 AND device_id IS NULL AND expires_at>NOW()")
+        .bind(input.id).bind(&token_hash).bind(user_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    if bound.rows_affected() != 1 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "La session a déjà été associée à un appareil."));
+    }
     tx.commit().await.map_err(|_|ApiError::internal())?;
     let row=sqlx::query("SELECT created_at::text AS created_at,last_seen_at::text AS last_seen_at FROM devices WHERE id=$1")
         .bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
@@ -335,9 +395,13 @@ async fn create_device(State(state):State<MessagingState>,headers:HeaderMap,Json
 async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let result=sqlx::query("UPDATE devices SET revoked_at=NOW() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL")
-        .bind(device_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+        .bind(device_id).bind(user_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Appareil introuvable."));}
+    sqlx::query("UPDATE sessions SET expires_at=NOW() WHERE device_id=$1")
+        .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -410,7 +474,7 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
 async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<GroupRequest>) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
     require_origin(&state, &headers)?;
     let user_id = current_user(&state, &headers).await?;
-    require_device(&state, user_id, input.device_id).await?;
+    require_device(&state, user_id, input.device_id, &headers).await?;
     let name = decode_envelope(&input.name_envelope, 4096)?;
     if input.members.len() > MAX_GROUP_MEMBERS - 1 { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Un groupe ne peut pas dépasser 100 membres.")); }
     let mut usernames = input.members.into_iter().map(|n| n.trim().to_ascii_lowercase()).collect::<Vec<_>>();
@@ -486,7 +550,7 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     require_member(&state,user_id,conversation_id).await?;
-    require_device(&state,user_id,input.device_id).await?;
+    require_device(&state,user_id,input.device_id,&headers).await?;
     if input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
     if let Some(reply)=input.reply_to_message_id{
