@@ -27,7 +27,7 @@ No security property is considered implemented until it is specified, tested and
 - Account identifiers and the minimum metadata required to operate the service.
 - Backups, object storage, databases, logs and deployment credentials.
 - Build, release and update infrastructure.
-- PostgreSQL cluster files, Redis persistence files and the generated database credential.
+- PostgreSQL cluster files, Redis persistence files and both application/admin database credentials.
 
 ## 3. Adversaries and trust boundaries
 
