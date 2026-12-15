@@ -57,3 +57,34 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Pull published image for smoke testing
+        run: docker pull ghcr.io/kuafeur/lauwk:latest
+      - name: Start the bundled runtime
+        run: |
+          mkdir -p "$RUNNER_TEMP/lauwk-data"
+          docker run -d --name lauwk-smoke \
+            -p 127.0.0.1:6410:6410 \
+            -v "$RUNNER_TEMP/lauwk-data:/home/container/.lauwk" \
+            ghcr.io/kuafeur/lauwk:latest
+      - name: Verify the application and embedded services
+        run: |
+          for attempt in $(seq 1 90); do
+            state="$(docker inspect --format='{{.State.Health.Status}}' lauwk-smoke)"
+            if [ "$state" = "healthy" ]; then
+              break
+            fi
+            if [ "$state" = "unhealthy" ]; then
+              docker logs lauwk-smoke
+              exit 1
+            fi
+            sleep 2
+          done
+          test "$state" = "healthy"
+          curl --fail http://127.0.0.1:6410/healthz
+          docker exec lauwk-smoke /usr/lib/postgresql/19/bin/postgres --version | grep -q '19'
+          docker exec lauwk-smoke redis-server --version | grep -q 'v=8.12.2'
+          docker exec lauwk-smoke redis-cli -h 127.0.0.1 ping | grep -q PONG
+          docker exec lauwk-smoke pg_isready -h 127.0.0.1 -p 5432
+      - name: Remove smoke-test container
+        if: always()
+        run: docker rm -f lauwk-smoke || true
