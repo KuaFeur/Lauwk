@@ -267,6 +267,14 @@
         if (refreshed) selectedConversation = refreshed;
       }
       renderConversationList();
+      // Deliver accepted group-member Welcomes while the inviter is online,
+      // without requiring them to reopen each group manually.
+      for (const conversation of conversations) {
+        if (conversation.kind !== "group" || !cryptoClient.hasGroup(conversation.id)) continue;
+        const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser?.id);
+        if (ownMembership?.role !== "owner") continue;
+        try { await invitePendingDevices(conversation); } catch {}
+      }
     } catch {
       // A transient poll failure must not clear the locally rendered inbox.
     } finally {
