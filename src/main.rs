@@ -64,6 +64,22 @@ async fn app_script() -> ([(header::HeaderName, header::HeaderValue); 1], &'stat
     )
 }
 
+async fn crypto_client_script() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"))], CRYPTO_CLIENT_JS)
+}
+
+async fn crypto_storage_script() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"))], CRYPTO_STORAGE_JS)
+}
+
+async fn crypto_wasm_script() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"))], CRYPTO_WASM_JS)
+}
+
+async fn crypto_wasm_binary() -> ([(header::HeaderName, header::HeaderValue); 1], Vec<u8>) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("application/wasm"))], CRYPTO_WASM.to_vec())
+}
+
 async fn motion() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
     (
         [(
@@ -154,6 +170,10 @@ async fn main() {
         .route("/assets/styles.css", get(styles))
         .route("/assets/app.css", get(app_styles))
         .route("/assets/app.js", get(app_script))
+        .route("/assets/crypto-client.js", get(crypto_client_script))
+        .route("/assets/crypto-storage.js", get(crypto_storage_script))
+        .route("/assets/crypto-pkg/lauwk_crypto_prototype.js", get(crypto_wasm_script))
+        .route("/assets/crypto-pkg/lauwk_crypto_prototype_bg.wasm", get(crypto_wasm_binary))
         .route("/assets/motion.js", get(motion))
         .route("/assets/lauwk-logo.svg", get(logo))
         .route("/favicon.svg", get(favicon))
