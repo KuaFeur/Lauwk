@@ -507,7 +507,7 @@
         if (groupInvitation && message.sender_user_id === currentUser.id) {
           const sent = document.createElement("p");
           sent.className = "message-text";
-          sent.textContent = "Invitation de groupe envoyée à " + (groupInvitation.group_name || "un groupe privé") + ".";
+          sent.textContent = "Invitation envoyée pour le groupe « " + (groupInvitation.group_name || "Groupe privé") + " ».";
           item.append(sent);
         } else if (groupInvitation) {
           const card = document.createElement("section");
