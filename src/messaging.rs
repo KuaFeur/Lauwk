@@ -764,6 +764,12 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
     conversation_response(&state, id, StatusCode::CREATED).await
 }
 
+async fn group_member_removal_pending(state: &MessagingState, conversation_id: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL)"
+    ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())
+}
+
 async fn require_group_member(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
     require_member(state, user_id, conversation_id).await?;
     let is_group: bool = sqlx::query_scalar(
@@ -853,6 +859,9 @@ async fn update_conversation_metadata(State(state): State<MessagingState>, Path(
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_member(&state, user_id, conversation_id).await?;
     require_device(&state, user_id, device_id, &headers).await?;
+    if group_member_removal_pending(&state, conversation_id).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant toute modification."));
+    }
     let role: String = sqlx::query_scalar("SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL")
         .bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if role != "owner" {
@@ -1120,9 +1129,7 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     require_device(&state,user_id,input.device_id,&headers).await?;
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
-    let pending_member_removal: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL)"
-    ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let pending_member_removal = group_member_removal_pending(&state, conversation_id).await?;
     if pending_member_removal {
         let claimed_by_this_device: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL AND claimed_by_device_id=$2 AND claim_expires_at>NOW())"
@@ -1186,6 +1193,12 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
     let (user_id, _, device_id) = current_account(&state, &headers).await?;
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant de modifier un message."))?;
     require_device(&state, user_id, device_id, &headers).await?;
+    let edit_conversation: Option<Uuid> = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=$1").bind(message_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if let Some(conversation_id) = edit_conversation {
+        if group_member_removal_pending(&state, conversation_id).await? {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant toute modification."));
+        }
+    }
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id<>$2 AND cm.left_at IS NULL JOIN user_blocks b ON (b.blocker_user_id=$2 AND b.blocked_user_id=cm.user_id) OR (b.blocked_user_id=$2 AND b.blocker_user_id=cm.user_id) WHERE m.id=$1)")
@@ -1263,6 +1276,12 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     require_device(&state,user_id,input.device_id,&headers).await?;
+    let reaction_conversation: Option<Uuid> = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=$1").bind(message_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if let Some(conversation_id) = reaction_conversation {
+        if group_member_removal_pending(&state, conversation_id).await? {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant toute réaction."));
+        }
+    }
     let envelope=decode_envelope(&input.envelope,MAX_REACTION_ENVELOPE)?;
     let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND cm.user_id=$2 AND cm.left_at IS NULL)")
         .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
