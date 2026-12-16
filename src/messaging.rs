@@ -977,7 +977,7 @@ async fn get_ice_servers(State(state): State<MessagingState>, headers: HeaderMap
 
 async fn create_call(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<CallRequest>) -> Result<(StatusCode, Json<CallCreated>), ApiError> {
     require_origin(&state, &headers)?;
-    let user_id = current_account(&state, &headers).await?.0;
+    let user_id = current_user(&state, &headers).await?;
     if input.call_type != "audio" && input.call_type != "video" {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "Type d’appel invalide."));
     }
