@@ -1466,7 +1466,6 @@
     messagePollTimer = null;
   });
   $("#call-button").addEventListener("click", startCall);
-  $("#composer-send").addEventListener("click", sendChatMessage);
   $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
   $("#attachment-input").addEventListener("change", event => {
     const file = event.target.files?.[0];
