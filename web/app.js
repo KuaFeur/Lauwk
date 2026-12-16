@@ -7,6 +7,8 @@
   const registerTab = $("#register-tab");
   const loginForm = $("#login-panel");
   const registerForm = $("#register-panel");
+  const loginSecondFactorForm = $("#login-second-factor");
+  let pendingLogin = null;
   const authStatus = $("#auth-status");
   const createDialog = $("#create-dialog");
   const settingsDialog = $("#settings-dialog");
@@ -70,12 +72,48 @@
     registerForm.hidden = !registering;
     $("#auth-title").textContent = registering ? "Créez votre espace." : "Ravi de vous revoir.";
     showAuthStatus("");
+    pendingLogin = null;
+    loginSecondFactorForm.hidden = true;
+    $("#login-credentials").hidden = false;
   }
 
-  function setBusy(form, busy) {
+  function setBusy(form, busy, label = "Connexion…") {
     const button = $('button[type="submit"]', form);
-    button.disabled = busy;
-    button.setAttribute("aria-busy", String(busy));
+    if (!button) return;
+    if (busy) {
+      if (!button.dataset.idleHtml) button.dataset.idleHtml = button.innerHTML;
+      button.disabled = true;
+      button.classList.add("is-loading");
+      button.setAttribute("aria-busy", "true");
+      button.innerHTML = '<span class="button-spinner" aria-hidden="true"></span><span>' + label + '</span>';
+    } else {
+      button.disabled = false;
+      button.classList.remove("is-loading");
+      button.setAttribute("aria-busy", "false");
+      if (button.dataset.idleHtml) {
+        button.innerHTML = button.dataset.idleHtml;
+        delete button.dataset.idleHtml;
+      }
+    }
+  }
+
+  function setButtonBusy(button, busy, label = "Vérification…") {
+    if (!button) return;
+    if (busy) {
+      if (!button.dataset.idleHtml) button.dataset.idleHtml = button.innerHTML;
+      button.disabled = true;
+      button.classList.add("is-loading");
+      button.setAttribute("aria-busy", "true");
+      button.innerHTML = '<span class="button-spinner" aria-hidden="true"></span><span>' + label + '</span>';
+    } else {
+      button.disabled = false;
+      button.classList.remove("is-loading");
+      button.setAttribute("aria-busy", "false");
+      if (button.dataset.idleHtml) {
+        button.innerHTML = button.dataset.idleHtml;
+        delete button.dataset.idleHtml;
+      }
+    }
   }
 
   function initials(username) {
@@ -96,7 +134,7 @@
     showPage("discussions");
     await loadProfile();
     $("#crypto-status").hidden = false;
-    $("#crypto-status").textContent = "Déverrouillage du chiffrement de cet appareil…";
+    $("#crypto-status").textContent = "Préparation sécurisée de cet appareil…";
     try {
       const { initializeCrypto } = await import("./crypto-client.js");
       cryptoClient = await initializeCrypto(user.id, request);
@@ -110,7 +148,7 @@
       }
     } catch (error) {
       cryptoClient = null;
-      $("#crypto-status").textContent = "Initialisation cryptographique impossible : " + error.message;
+      $("#crypto-status").textContent = "Impossible de préparer cet appareil : " + error.message;
       conversations = [];
       renderConversationList();
     }
@@ -122,18 +160,56 @@
 
   async function submitAuth(form, path) {
     const payload = Object.fromEntries(new FormData(form).entries());
-    setBusy(form, true);
+    setBusy(form, true, path === "register" ? "Création du compte…" : "Connexion…");
     showAuthStatus("");
     try {
       const result = await request("/api/auth/" + path, {
         method: "POST",
         body: JSON.stringify(payload)
       });
+      if (path === "login" && result.two_factor_required) {
+        pendingLogin = {
+          challengeId: result.challenge_id,
+          username: payload.username,
+          password: payload.password,
+          passkeyAvailable: result.passkey_available === true,
+        };
+        $("#login-credentials").hidden = true;
+        loginSecondFactorForm.hidden = false;
+        $("#login-second-factor-passkey").hidden = !pendingLogin.passkeyAvailable;
+        $("#login-second-factor-code").value = "";
+        $("#login-second-factor-code").focus();
+        return;
+      }
       await showAccount(result.user);
     } catch (error) {
       showAuthStatus(error.message);
     } finally {
       setBusy(form, false);
+    }
+  }
+
+  async function verifyLoginSecondFactor() {
+    if (!pendingLogin) return;
+    setBusy(loginSecondFactorForm, true, "Vérification…");
+    showAuthStatus("");
+    try {
+      const result = await request("/api/auth/login/verify", {
+        method: "POST",
+        body: JSON.stringify({
+          challenge_id: pendingLogin.challengeId,
+          username: pendingLogin.username,
+          password: pendingLogin.password,
+          otp: $("#login-second-factor-code").value.trim(),
+        }),
+      });
+      pendingLogin = null;
+      await showAccount(result.user);
+    } catch (error) {
+      showAuthStatus(error.message);
+      $("#login-second-factor-code").select();
+    } finally {
+      setBusy(loginSecondFactorForm, false);
     }
   }
 
@@ -250,7 +326,7 @@
       if (empty) {
         const description = $("p", empty);
         if (description) description.textContent =
-          "Initialisez d’abord les clés de cet appareil pour accéder à vos échanges. " + error.message;
+          "Impossible de charger vos discussions sur cet appareil. " + error.message;
       }
     }
   }
@@ -1652,6 +1728,14 @@
   loginTab.addEventListener("click", () => setAuthTab("login"));
   registerTab.addEventListener("click", () => setAuthTab("register"));
   loginForm.addEventListener("submit", event => { event.preventDefault(); submitAuth(loginForm, "login"); });
+  loginSecondFactorForm.addEventListener("submit", event => { event.preventDefault(); verifyLoginSecondFactor(); });
+  $("#login-second-factor-back").addEventListener("click", () => {
+    pendingLogin = null;
+    loginSecondFactorForm.hidden = true;
+    $("#login-credentials").hidden = false;
+    $("#login-second-factor-code").value = "";
+    showAuthStatus("");
+  });
   registerForm.addEventListener("submit", event => { event.preventDefault(); submitAuth(registerForm, "register"); });
 
   $$("[data-page]").forEach(button => button.addEventListener("click", () => showPage(button.dataset.page)));
@@ -1693,12 +1777,15 @@
   $("#edit-profile-button").addEventListener("click", openProfileEditor);
   $("#edit-avatar-button").addEventListener("click", openProfileEditor);
   $("#passkey-button").addEventListener("click", openPasskeysDialog);
-  $("#passkey-login-button").addEventListener("click", async () => {
-    const button = $("#passkey-login-button"); button.disabled = true; showAuthStatus("");
+  async function runPasskeyLogin(button) {
+    setButtonBusy(button, true, "Vérification de la clé…");
+    showAuthStatus("");
     try { await authenticateWithPasskey(); }
     catch (error) { showAuthStatus(error.message); }
-    finally { button.disabled = false; }
-  });
+    finally { setButtonBusy(button, false); }
+  }
+  $("#passkey-login-button").addEventListener("click", () => runPasskeyLogin($("#passkey-login-button")));
+  $("#login-second-factor-passkey").addEventListener("click", () => runPasskeyLogin($("#login-second-factor-passkey")));
   async function openTwoFactorDialog() {
     $("#settings-dialog-title").textContent = "Authentification à deux facteurs";
     const content = $("#settings-dialog-content");
