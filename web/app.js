@@ -483,7 +483,49 @@
     field.focus();
   }
   $("#blocked-button").addEventListener("click", openBlockedDialog);
-  $("#delete-account-button").addEventListener("click", () => openSettingsDialog("Supprimer le compte", "La suppression définitive et l’anonymisation des anciennes conversations doivent être implémentées côté serveur avant d’activer cette action."));
+  $("#delete-account-button").addEventListener("click", () => {
+    $("#settings-dialog-title").textContent = "Supprimer définitivement le compte";
+    const content = $("#settings-dialog-content");
+    content.replaceChildren();
+    const warning = document.createElement("p");
+    warning.textContent = "Cette action est immédiate et irréversible. Votre pseudonyme sera libéré, vos sessions et clés d’appareil seront révoquées, et votre identité sera remplacée par « Utilisateur inconnu » dans les anciennes conversations.";
+    const form = document.createElement("form");
+    form.className = "setting-form";
+    const password = document.createElement("input");
+    password.type = "password";
+    password.name = "password";
+    password.placeholder = "Confirmez avec votre mot de passe";
+    password.autocomplete = "current-password";
+    password.required = true;
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "danger-button";
+    submit.textContent = "Supprimer définitivement";
+    const status = document.createElement("p");
+    form.append(password, submit, status);
+    content.append(warning, form);
+    settingsDialog.showModal();
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!window.confirm("Confirmer la suppression immédiate et définitive de votre compte ?")) return;
+      submit.disabled = true;
+      status.textContent = "Suppression en cours…";
+      try {
+        await request("/api/auth/account", { method: "DELETE", body: JSON.stringify({ password: password.value }) });
+        currentUser = null;
+        conversations = [];
+        appView.hidden = true;
+        authView.hidden = false;
+        settingsDialog.close();
+        setAuthTab("register");
+        showAuthStatus("Le compte a été supprimé. Votre ancien historique est anonymisé.", true);
+      } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = false;
+      }
+    });
+    password.focus();
+  });
   $("#logout-button").addEventListener("click", logout);
   $$(".theme-option").forEach(button => button.addEventListener("click", () => applyTheme(button.dataset.theme)));
 
