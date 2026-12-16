@@ -100,10 +100,11 @@ export async function loadDeviceCryptoState(accountId, deviceId) {
   const signaturePublicKey = record.signaturePublicKey == null
     ? null
     : new Uint8Array(record.signaturePublicKey);
-  return {
-    snapshot: new Uint8Array(bytes),
-    signaturePublicKey,
-  };
+  const identity = record.identity == null ? null : new Uint8Array(record.identity);
+  if (identity && (identity.byteLength === 0 || identity.byteLength > 256)) {
+    throw new Error("Invalid stored MLS identity.");
+  }
+  return { snapshot: new Uint8Array(bytes), signaturePublicKey, identity };
 }
 
 /**
@@ -118,7 +119,7 @@ export async function loadEncryptedSnapshot(accountId, deviceId) {
  * Atomically persist an already-encrypted snapshot.
  * This must complete before an outbound MLS message is sent to the server.
  */
-export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey = null) {
+export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey = null, identity = null) {
   const key = storageKey(accountId, deviceId);
   const bytes = snapshot instanceof Uint8Array ? new Uint8Array(snapshot) : new Uint8Array(snapshot);
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_SNAPSHOT_BYTES) {
@@ -131,6 +132,10 @@ export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signa
   if (publicKeyBytes && (publicKeyBytes.byteLength === 0 || publicKeyBytes.byteLength > 16 * 1024)) {
     throw new RangeError("Invalid public signature key size.");
   }
+  const identityBytes = identity == null ? null : (identity instanceof Uint8Array ? new Uint8Array(identity) : new Uint8Array(identity));
+  if (identityBytes && (identityBytes.byteLength === 0 || identityBytes.byteLength > 256)) {
+    throw new RangeError("Invalid MLS device identity.");
+  }
 
   const database = await openDatabase();
   const transaction = createTransaction(database, "readwrite");
@@ -139,6 +144,7 @@ export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signa
     formatVersion: SNAPSHOT_FORMAT_VERSION,
     snapshot: bytes,
     signaturePublicKey: publicKeyBytes,
+    identity: identityBytes,
     updatedAt: new Date().toISOString(),
   }, key);
   await done;
