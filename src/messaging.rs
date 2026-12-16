@@ -704,7 +704,7 @@ async fn list_conversations(State(state): State<MessagingState>, headers: Header
     for row in rows {
         let id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
         let members = sqlx::query(
-            "SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role FROM conversation_members cm              JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at"
+            "SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role FROM conversation_members cm JOIN users u ON u.id=cm.user_id JOIN conversations c ON c.id=cm.conversation_id WHERE cm.conversation_id=$1 AND (cm.left_at IS NULL OR c.kind='direct') ORDER BY cm.joined_at"
         ).bind(id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
         let members = members.into_iter().map(|m| Ok(MemberItem {
             user_id: m.try_get("user_id").map_err(|_| ApiError::internal())?,
