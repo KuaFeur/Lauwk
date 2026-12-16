@@ -608,9 +608,10 @@
 
   async function removeReaction(reaction) {
     if (!reaction) return;
+    const conversation = selectedConversation;
     try {
       await request("/api/reactions/" + encodeURIComponent(reaction.id), { method: "DELETE", body: JSON.stringify({}) });
-      await loadConversationMessages(selectedConversation);
+      await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Suppression de la réaction impossible : " + error.message;
