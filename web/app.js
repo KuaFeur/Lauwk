@@ -29,6 +29,8 @@
   let loadingMessages = false;
   let replyTarget = null;
   let reactionsByMessage = new Map();
+  const joinedDeviceConversations = new Set();
+  const deviceSyncAt = new Map();
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -247,56 +249,80 @@
     return message.id + ":" + (message.edited_at || "") + ":" + (message.deleted ? "1" : "0");
   }
 
-  async function sendProtocolEnvelope(conversationId, kind, payload) {
-    const id = crypto.randomUUID();
-    const envelope = cryptoClient.wrapEnvelope(kind, payload);
+  async function sendProtocolEnvelope(conversationId, kind, payload, recipientDeviceId = null, messageId = crypto.randomUUID()) {
+    const client = cryptoClient;
+    const envelope = client.wrapEnvelope(kind, payload);
     const result = await request("/api/conversations/" + encodeURIComponent(conversationId) + "/messages", {
       method: "POST",
       body: JSON.stringify({
-        id,
-        device_id: cryptoClient.deviceId,
+        id: messageId,
+        device_id: client.deviceId,
         protocol_version: 1,
-        envelope: cryptoClient.encodeEnvelope(envelope),
+        envelope: client.encodeEnvelope(envelope),
         reply_to_message_id: null,
         attachment_ids: [],
+        recipient_device_id: recipientDeviceId,
       }),
     });
-    await cryptoClient.markProcessed(conversationId, messageVersionKey(result));
+    await client.markProcessed(conversationId, messageVersionKey(result));
     return result;
   }
 
-  async function bootstrapConversationGroup(conversation) {
-    const ownDevices = await request("/api/devices");
-    const targets = ownDevices
-      .filter(device => device.id !== cryptoClient.deviceId)
-      .map(device => ({ device_id: device.id, bundle: device.bundle, user_id: currentUser.id, username: currentUser.username }));
-    for (const member of conversation.members || []) {
-      if (member.user_id === currentUser.id) continue;
-      const bundles = await request("/api/users/" + encodeURIComponent(member.username) + "/devices");
-      if (!bundles.length) throw new Error("Aucun appareil sécurisé n’est enregistré pour " + member.username + ".");
-      bundles.forEach(bundle => targets.push({ device_id: bundle.device_id, bundle: bundle.bundle, user_id: member.user_id, username: member.username }));
-    }
-    const unique = [...new Map(targets.map(device => [device.device_id, device])).values()];
-    if (!unique.length) throw new Error("Aucun autre appareil ne peut rejoindre cette conversation.");
-    await cryptoClient.createGroup(conversation.id);
-    for (const target of unique) {
-      const keyPackage = cryptoClient.decodeBundle(target.bundle);
-      const expectedIdentity = new TextEncoder().encode(target.user_id + ":" + target.device_id);
-      const { commit, welcome } = await cryptoClient.addMember(conversation.id, keyPackage, expectedIdentity);
-      await sendProtocolEnvelope(conversation.id, "commit", commit);
-      await cryptoClient.mergePendingCommit(conversation.id);
-      await sendProtocolEnvelope(conversation.id, "welcome", welcome);
-    }
-    if (conversation.kind === "group" && conversation.name) {
-      const metadataId = crypto.randomUUID();
-      const encryptedName = await cryptoClient.encryptMessage(conversation.id, new TextEncoder().encode(conversation.name), metadataId);
-      const metadataEnvelope = cryptoClient.wrapEnvelope("metadata", encryptedName);
-      await sendProtocolEnvelope(conversation.id, "metadata", encryptedName);
-      await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/metadata", {
-        method: "PATCH",
-        body: JSON.stringify({ envelope: cryptoClient.encodeEnvelope(metadataEnvelope) }),
+  async function invitePendingDevices(conversation) {
+    const client = cryptoClient;
+    const lastSync = deviceSyncAt.get(conversation.id) || 0;
+    if (Date.now() - lastSync < 30_000) return false;
+    deviceSyncAt.set(conversation.id, Date.now());
+    let claimed = false;
+    let invited = false;
+    try {
+      const targets = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/device-joins/claim", {
+        method: "POST", body: JSON.stringify({}),
       });
+      claimed = true;
+      for (const target of targets) {
+        const keyPackage = client.decodeBundle(target.bundle);
+        const expectedIdentity = new TextEncoder().encode(target.user_id + ":" + target.device_id);
+        const { commit, welcome } = await client.addMember(conversation.id, keyPackage, expectedIdentity);
+        await sendProtocolEnvelope(conversation.id, "commit", commit);
+        await client.mergePendingCommit(conversation.id);
+        await sendProtocolEnvelope(conversation.id, "welcome", welcome, target.device_id);
+        invited = true;
+      }
+      if (invited && conversation.kind === "group" && conversation.name) {
+        const metadataId = crypto.randomUUID();
+        const encryptedName = await client.encryptMessage(conversation.id, new TextEncoder().encode(conversation.name), metadataId);
+        const metadataEnvelope = client.wrapEnvelope("metadata", encryptedName);
+        await sendProtocolEnvelope(conversation.id, "metadata", encryptedName, null, metadataId);
+        await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/metadata", {
+          method: "PATCH",
+          body: JSON.stringify({ envelope: client.encodeEnvelope(metadataEnvelope) }),
+        });
+      }
+      return invited;
+    } catch (error) {
+      if (error.status === 409) return false;
+      throw error;
+    } finally {
+      if (claimed) {
+        try {
+          await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/device-joins/claim", {
+            method: "DELETE", body: JSON.stringify({}),
+          });
+        } catch {}
+      }
     }
+  }
+
+  async function bootstrapConversationGroup(conversation) {
+    const client = cryptoClient;
+    await client.createGroup(conversation.id);
+    await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
+      method: "POST", body: JSON.stringify({}),
+    });
+    joinedDeviceConversations.add(conversation.id);
+    const invited = await invitePendingDevices(conversation);
+    if (!invited) throw new Error("Aucun autre appareil actif ne possède encore de clé d’invitation. L’appareil du correspondant doit ouvrir Lauwk.");
   }
 
   async function processConversationEvents(conversation, events) {
@@ -342,9 +368,17 @@
 
       if (!hasGroup) {
         if (envelope.kind === "welcome") {
+          if (message.recipient_device_id && message.recipient_device_id !== cryptoClient.deviceId) {
+            await cryptoClient.markProcessed(conversation.id, key);
+            continue;
+          }
           try {
             await cryptoClient.processWelcome(envelope.payload, conversation.id, key);
             hasGroup = true;
+            await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
+              method: "POST", body: JSON.stringify({}),
+            });
+            joinedDeviceConversations.add(conversation.id);
             try { await cryptoClient.refreshKeyPackage(); }
             catch (refreshError) {
               $("#crypto-status").hidden = false;
@@ -387,7 +421,7 @@
   function renderMessageList(conversation, messages) {
     const list = $("#message-list");
     list.replaceChildren();
-    for (const message of messages.slice().reverse()) {
+    for (const message of messages) {
       const item = document.createElement("article");
       item.className = "message-bubble" + (message.sender_user_id === currentUser.id ? " own" : "");
       if (message.deleted) {
@@ -526,23 +560,34 @@
         ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
       ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
       let hasGroup = await processConversationEvents(conversation, events);
+      let shouldReload = false;
       if (messages.length === 0) {
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
         if (ownMembership?.role === "owner") {
           $("#crypto-status").hidden = false;
           $("#crypto-status").textContent = "Création du groupe chiffré et invitation des appareils…";
           await bootstrapConversationGroup(conversation);
-          $("#crypto-status").hidden = true;
-          [messages, reactions] = await Promise.all([
-            request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages"),
-            request("/api/conversations/" + encodeURIComponent(conversation.id) + "/reactions"),
-          ]);
-          events = [
-            ...messages.map(message => ({ ...message, eventType: "message" })),
-            ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
-          ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-          hasGroup = await processConversationEvents(conversation, events);
+          shouldReload = true;
         }
+      } else if (hasGroup) {
+        if (!joinedDeviceConversations.has(conversation.id)) {
+          await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
+            method: "POST", body: JSON.stringify({}),
+          });
+          joinedDeviceConversations.add(conversation.id);
+        }
+        if (await invitePendingDevices(conversation)) shouldReload = true;
+      }
+      if (shouldReload) {
+        [messages, reactions] = await Promise.all([
+          request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages"),
+          request("/api/conversations/" + encodeURIComponent(conversation.id) + "/reactions"),
+        ]);
+        events = [
+          ...messages.map(message => ({ ...message, eventType: "message" })),
+          ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
+        ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+        hasGroup = await processConversationEvents(conversation, events);
       }
       const groupReady = hasGroup && messages.length > 0;
       if (!groupReady) {
