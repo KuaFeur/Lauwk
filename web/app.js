@@ -287,6 +287,16 @@
       await cryptoClient.mergePendingCommit(conversation.id);
       await sendProtocolEnvelope(conversation.id, "welcome", welcome);
     }
+    if (conversation.kind === "group" && conversation.name) {
+      const metadataId = crypto.randomUUID();
+      const encryptedName = await cryptoClient.encryptMessage(conversation.id, new TextEncoder().encode(conversation.name), metadataId);
+      const metadataEnvelope = cryptoClient.wrapEnvelope("metadata", encryptedName);
+      await sendProtocolEnvelope(conversation.id, "metadata", encryptedName);
+      await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/metadata", {
+        method: "PATCH",
+        body: JSON.stringify({ envelope: cryptoClient.encodeEnvelope(metadataEnvelope) }),
+      });
+    }
   }
 
   async function processConversationEvents(conversation, events) {
@@ -871,6 +881,8 @@
     button.disabled = true;
     error.textContent = "Création de la conversation…";
     try {
+      const groupName = selectedMembers.length > 1 ? $("#group-name").value.trim() : "";
+      if (selectedMembers.length > 1 && (!groupName || groupName.length > 48)) throw new Error("Saisissez un nom de groupe (1 à 48 caractères).");
       const conversation = selectedMembers.length === 1
         ? await request("/api/conversations/direct", {
             method: "POST",
@@ -880,6 +892,7 @@
             method: "POST",
             body: JSON.stringify({ members: selectedMembers, device_id: cryptoClient.deviceId }),
           });
+      if (selectedMembers.length > 1) conversation.name = groupName;
       const existing = conversations.findIndex(item => item.id === conversation.id);
       if (existing >= 0) conversations[existing] = conversation;
       else conversations.unshift(conversation);
@@ -1106,6 +1119,8 @@
 
   function openCreateDialog() {
     selectedMembers = [];
+    $("#group-name").value = "";
+    $("#group-name-field").hidden = true;
     renderSelectedMembers();
     $("#member-input").value = "";
     $("#create-error").textContent = "";
@@ -1132,6 +1147,7 @@
       remove.addEventListener("click", () => {
         selectedMembers = selectedMembers.filter(member => member !== username);
         renderSelectedMembers();
+        $("#group-name-field").hidden = selectedMembers.length < 2;
         $("#start-conversation").disabled = !cryptoClient || selectedMembers.length === 0;
       });
       chip.append(label, remove);
@@ -1156,6 +1172,7 @@
     $("#create-error").textContent = "";
     input.value = "";
     renderSelectedMembers();
+    $("#group-name-field").hidden = selectedMembers.length < 2;
     $("#start-conversation").disabled = !cryptoClient || selectedMembers.length === 0;
   }
 
