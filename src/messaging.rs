@@ -745,6 +745,9 @@ async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, J
         if id != user_id { ids.push(id); }
     }
     if ids.len() < 2 { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Ajoute au moins un autre membre.")); }
+    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_user_id=$1 AND blocked_user_id=ANY($2)) OR (blocked_user_id=$1 AND blocker_user_id=ANY($2)))")
+        .bind(user_id).bind(&ids).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Un membre du groupe est bloqué.")); }
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO conversations(id,kind,created_by,metadata_envelope) VALUES($1,'group',$2,$3)")
