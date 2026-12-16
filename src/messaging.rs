@@ -493,6 +493,11 @@ async fn create_block(State(state): State<MessagingState>, headers: HeaderMap, J
     }
     sqlx::query("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES($1,$2) ON CONFLICT DO NOTHING")
         .bind(user_id).bind(blocked_user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let ended_calls: Vec<Uuid> = sqlx::query_scalar("UPDATE calls SET status='ended',ended_at=NOW() WHERE ((caller_user_id=$1 AND callee_user_id=$2) OR (caller_user_id=$2 AND callee_user_id=$1)) AND status IN ('ringing','active') RETURNING id")
+        .bind(user_id).bind(blocked_user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    for call_id in ended_calls {
+        sqlx::query("DELETE FROM call_signals WHERE call_id=$1").bind(call_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
