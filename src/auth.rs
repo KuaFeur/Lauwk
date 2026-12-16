@@ -10,6 +10,9 @@ use axum::{
     routing::{get, post, delete, patch, put},
 };
 use base64::{Engine as _, engine::general_purpose::{URL_SAFE_NO_PAD, STANDARD}};
+use chacha20poly1305::{aead::{Aead, KeyInit}, ChaCha20Poly1305, Nonce};
+use hmac::{Hmac, Mac};
+use sha1::Sha1;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -44,6 +47,7 @@ struct RegisterRequest {
 struct LoginRequest {
     username: String,
     password: String,
+    otp: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,7 +59,18 @@ struct ProfileRequest { username: String }
 struct AvatarRequest { content_type: String, data: String }
 
 #[derive(Debug, Serialize)]
-struct ProfileResponse { username: String, avatar: Option<String> }
+struct ProfileResponse { username: String, avatar: Option<String>, two_factor_enabled: bool }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TotpPasswordRequest { password: String }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TotpVerifyRequest { password: String, code: String }
+
+#[derive(Debug, Serialize)]
+struct TotpSetupResponse { secret: String, otpauth_uri: String }
 
 #[derive(Debug, Serialize)]
 struct PublicUser {
@@ -175,6 +190,9 @@ pub fn router(state: AuthState) -> Router {
         .route("/account", delete(delete_account))
         .route("/profile", get(get_profile).patch(update_profile))
         .route("/profile/avatar", put(update_avatar).delete(delete_avatar))
+        .route("/2fa/totp/setup", post(setup_totp))
+        .route("/2fa/totp/enable", post(enable_totp))
+        .route("/2fa/totp/disable", post(disable_totp))
         .layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024))
         .with_state(state)
 }
@@ -310,7 +328,7 @@ async fn login(
         )
         .with_retry_after(2)
     })?;
-    let password = input.password;
+    let password = input.password.clone();
     let valid = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         verify_password(&password, &candidate_hash)
@@ -327,6 +345,18 @@ async fn login(
             ));
         }
     };
+
+    let (totp_enabled, encrypted_secret): (bool, Option<Vec<u8>>) = sqlx::query_as(
+        "SELECT totp_enabled,totp_secret FROM users WHERE id=$1 AND disabled_at IS NULL"
+    ).bind(user.id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if totp_enabled {
+        let code = input.otp.as_deref().ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Code d’authentification requis."))?;
+        let encrypted = encrypted_secret.ok_or(ApiError::internal())?;
+        let secret = decrypt_totp_secret(&input.password, user.id, &encrypted)?;
+        if !verify_totp(&secret, code) {
+            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Code d’authentification incorrect."));
+        }
+    }
 
     let token = create_session_token();
     let token_hash = hash_session_token(&token);
@@ -467,6 +497,129 @@ async fn delete_account(
     Ok(response)
 }
 
+
+fn totp_key(password: &str, user_id: Uuid) -> [u8; 32] {
+    Sha256::digest([b"Lauwk TOTP encryption v1:".as_slice(), user_id.as_bytes(), password.as_bytes()].concat()).into()
+}
+
+fn encrypt_totp_secret(password: &str, user_id: Uuid, secret: &[u8]) -> Result<Vec<u8>, ApiError> {
+    let cipher = ChaCha20Poly1305::new_from_slice(&totp_key(password, user_id)).map_err(|_| ApiError::internal())?;
+    let mut nonce = [0_u8; 12];
+    OsRng.fill_bytes(&mut nonce);
+    let encrypted = cipher.encrypt(Nonce::from_slice(&nonce), secret).map_err(|_| ApiError::internal())?;
+    let mut output = nonce.to_vec();
+    output.extend_from_slice(&encrypted);
+    Ok(output)
+}
+
+fn decrypt_totp_secret(password: &str, user_id: Uuid, encrypted: &[u8]) -> Result<Vec<u8>, ApiError> {
+    if encrypted.len() < 12 + 16 { return Err(ApiError::internal()); }
+    let cipher = ChaCha20Poly1305::new_from_slice(&totp_key(password, user_id)).map_err(|_| ApiError::internal())?;
+    cipher.decrypt(Nonce::from_slice(&encrypted[..12]), &encrypted[12..])
+        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect."))
+}
+
+fn base32_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut output = String::new();
+    let mut buffer = 0_u32;
+    let mut bits = 0_u8;
+    for byte in bytes {
+        buffer = (buffer << 8) | *byte as u32;
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            output.push(ALPHABET[((buffer >> bits) & 31) as usize] as char);
+        }
+    }
+    if bits > 0 { output.push(ALPHABET[((buffer << (5 - bits)) & 31) as usize] as char); }
+    output
+}
+
+fn totp_code(secret: &[u8], unix_seconds: u64) -> String {
+    let counter = (unix_seconds / 30).to_be_bytes();
+    let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(secret).expect("HMAC accepts any key length");
+    mac.update(&counter);
+    let digest = mac.finalize().into_bytes();
+    let offset = (digest[19] & 0x0f) as usize;
+    let binary = ((digest[offset] as u32 & 0x7f) << 24)
+        | ((digest[offset + 1] as u32) << 16)
+        | ((digest[offset + 2] as u32) << 8)
+        | digest[offset + 3] as u32;
+    format!("{:06}", binary % 1_000_000)
+}
+
+fn verify_totp(secret: &[u8], code: &str) -> bool {
+    if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) { return false; }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    (0..=2).any(|window| {
+        let timestamp = if window == 0 { now.saturating_sub(30) } else if window == 1 { now } else { now.saturating_add(30) };
+        constant_time_eq(totp_code(secret, timestamp).as_bytes(), code.as_bytes())
+    })
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() { return false; }
+    left.iter().zip(right).fold(0_u8, |diff, (a,b)| diff | (a ^ b)) == 0
+}
+
+async fn setup_totp(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<TotpPasswordRequest>) -> Result<Json<TotpSetupResponse>, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let password_hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1 AND disabled_at IS NULL")
+        .bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé."))?;
+    let password = input.password.clone();
+    let hash = password_hash.clone();
+    let valid = tokio::task::spawn_blocking(move || { let _permit = permit; verify_password(&password, &hash) }).await.map_err(|_| ApiError::internal())?;
+    if !valid { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect.")); }
+    let mut secret = [0_u8; 20];
+    OsRng.fill_bytes(&mut secret);
+    let encrypted = encrypt_totp_secret(&input.password, user_id, &secret)?;
+    sqlx::query("UPDATE users SET totp_pending_secret=$1 WHERE id=$2 AND disabled_at IS NULL")
+        .bind(encrypted).bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let encoded = base32_encode(&secret);
+    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1").bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let uri = format!("otpauth://totp/Lauwk:{username}?secret={encoded}&issuer=Lauwk&algorithm=SHA1&digits=6&period=30");
+    Ok(Json(TotpSetupResponse { secret: encoded, otpauth_uri: uri }))
+}
+
+async fn enable_totp(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<TotpVerifyRequest>) -> Result<StatusCode, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1").bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé."))?;
+    let password = input.password.clone();
+    let valid = tokio::task::spawn_blocking(move || { let _permit = permit; verify_password(&password, &hash) }).await.map_err(|_| ApiError::internal())?;
+    if !valid { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect.")); }
+    let encrypted: Vec<u8> = sqlx::query_scalar("SELECT totp_pending_secret FROM users WHERE id=$1")
+        .bind(user_id).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+        .flatten().ok_or(ApiError::new(StatusCode::CONFLICT, "Aucune configuration OTP en attente."))?;
+    let secret = decrypt_totp_secret(&input.password, user_id, &encrypted)?;
+    if !verify_totp(&secret, &input.code) { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Code OTP incorrect.")); }
+    sqlx::query("UPDATE users SET totp_secret=totp_pending_secret,totp_pending_secret=NULL,totp_enabled=TRUE WHERE id=$1")
+        .bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn disable_totp(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<TotpVerifyRequest>) -> Result<StatusCode, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1").bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé."))?;
+    let password = input.password.clone();
+    let valid = tokio::task::spawn_blocking(move || { let _permit = permit; verify_password(&password, &hash) }).await.map_err(|_| ApiError::internal())?;
+    if !valid { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect.")); }
+    let encrypted: Vec<u8> = sqlx::query_scalar("SELECT totp_secret FROM users WHERE id=$1 AND totp_enabled=TRUE")
+        .bind(user_id).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+        .flatten().ok_or(ApiError::new(StatusCode::CONFLICT, "La double authentification OTP n’est pas activée."))?;
+    let secret = decrypt_totp_secret(&input.password, user_id, &encrypted)?;
+    if !verify_totp(&secret, &input.code) { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Code OTP incorrect.")); }
+    sqlx::query("UPDATE users SET totp_secret=NULL,totp_pending_secret=NULL,totp_enabled=FALSE WHERE id=$1")
+        .bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn authenticated_user(state: &AuthState, headers: &HeaderMap) -> Result<Uuid, ApiError> {
     let token = session_cookie(headers).ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
     let token_hash = hash_session_token(token);
@@ -479,7 +632,7 @@ async fn authenticated_user(state: &AuthState, headers: &HeaderMap) -> Result<Uu
 
 async fn get_profile(State(state): State<AuthState>, headers: HeaderMap) -> Result<Json<ProfileResponse>, ApiError> {
     let user_id = authenticated_user(&state, &headers).await?;
-    let row = sqlx::query("SELECT username,avatar_mime,avatar_data FROM users WHERE id=$1 AND disabled_at IS NULL")
+    let row = sqlx::query("SELECT username,avatar_mime,avatar_data,totp_enabled FROM users WHERE id=$1 AND disabled_at IS NULL")
         .bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     let username: String = row.try_get("username").map_err(|_| ApiError::internal())?;
     let mime: Option<String> = row.try_get("avatar_mime").map_err(|_| ApiError::internal())?;
@@ -488,7 +641,8 @@ async fn get_profile(State(state): State<AuthState>, headers: HeaderMap) -> Resu
         (Some(mime), Some(data)) => Some(format!("data:{mime};base64,{}", STANDARD.encode(data))),
         _ => None,
     };
-    Ok(Json(ProfileResponse { username, avatar }))
+    let two_factor_enabled: bool = row.try_get("totp_enabled").map_err(|_| ApiError::internal())?;
+    Ok(Json(ProfileResponse { username, avatar, two_factor_enabled }))
 }
 
 async fn update_profile(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<ProfileRequest>) -> Result<Json<ProfileResponse>, ApiError> {
