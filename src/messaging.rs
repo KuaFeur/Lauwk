@@ -205,6 +205,7 @@ struct NewMessageRequest {
     envelope: String,
     reply_to_message_id: Option<Uuid>,
     attachment_ids: Vec<Uuid>,
+    recipient_device_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -286,6 +287,7 @@ struct MessageItem {
     envelope: String,
     reply_to_message_id: Option<Uuid>,
     attachment_ids: Vec<Uuid>,
+    recipient_device_id: Option<Uuid>,
     created_at: String,
     edited_at: Option<String>,
     deleted: bool,
@@ -344,6 +346,8 @@ pub fn router(state: MessagingState) -> Router {
         .route("/messages/{id}", patch(edit_message).delete(delete_message))
         .route("/messages/{id}/reactions", get(list_reactions).post(add_reaction))
         .route("/conversations/{id}/reactions", get(list_conversation_reactions))
+        .route("/conversations/{id}/device-joins/claim", post(claim_device_joins).delete(release_device_joins))
+        .route("/conversations/{id}/devices/self", post(mark_current_device_joined))
         .route("/reactions/{id}", delete(remove_reaction))
         .route("/calls/ice-servers", get(get_ice_servers))
         .route("/calls", post(create_call))
