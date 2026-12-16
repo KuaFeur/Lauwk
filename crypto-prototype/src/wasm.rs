@@ -141,7 +141,7 @@ impl LauwkCryptoState {
         if credential.credential_type() != CredentialType::Basic {
             return Err(JsValue::from_str("Only BasicCredential identities are accepted"));
         }
-        let basic_credential = BasicCredential::tls_deserialize_exact_bytes(credential.serialized_content())
+        let basic_credential = credential.deserialized::<BasicCredential>()
             .map_err(|error| JsValue::from_str(&format!("invalid BasicCredential: {error:?}")))?;
         if basic_credential.identity() != expected_identity {
             return Err(JsValue::from_str("KeyPackage identity does not match the account and device being invited"));
