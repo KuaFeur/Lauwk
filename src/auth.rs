@@ -419,6 +419,7 @@ async fn logout(State(state): State<AuthState>, headers: HeaderMap) -> Result<Re
 #[serde(deny_unknown_fields)]
 struct DeleteAccountRequest {
     password: String,
+    otp: Option<String>,
 }
 
 async fn delete_account(
@@ -450,6 +451,7 @@ async fn delete_account(
         ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé.")
             .with_retry_after(2)
     })?;
+    let password_for_totp = input.password.clone();
     let password = input.password;
     let valid = tokio::task::spawn_blocking(move || {
         let _permit = permit;
@@ -459,6 +461,17 @@ async fn delete_account(
     .map_err(|_| ApiError::internal())?;
     if !valid {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect."));
+    }
+    let (totp_enabled, encrypted_secret): (bool, Option<Vec<u8>>) = sqlx::query_as(
+        "SELECT totp_enabled,totp_secret FROM users WHERE id=$1 AND disabled_at IS NULL"
+    ).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if totp_enabled {
+        let code = input.otp.as_deref().ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Code OTP requis pour supprimer ce compte."))?;
+        let encrypted = encrypted_secret.ok_or(ApiError::internal())?;
+        let secret = decrypt_totp_secret(&password_for_totp, user_id, &encrypted)?;
+        if !verify_totp(&secret, code) {
+            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Code OTP incorrect."));
+        }
     }
 
     let tombstone = format!("deleted_{}", &user_id.simple().to_string()[..16]);
