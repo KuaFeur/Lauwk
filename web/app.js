@@ -308,7 +308,8 @@
           try {
             await cryptoClient.processWelcome(envelope.payload, conversation.id, key);
             hasGroup = true;
-            await cryptoClient.refreshKeyPackage();
+            try { await cryptoClient.refreshKeyPackage(); }
+            catch (refreshError) { $("#crypto-status").hidden = false; $("#crypto-status").textContent = "Conversation prête, mais le renouvellement de la clé d’invitation a échoué : " + refreshError.message; }
           } catch {
             await cryptoClient.markProcessed(conversation.id, key);
           }
@@ -704,7 +705,7 @@
     renderSelectedMembers();
     $("#member-input").value = "";
     $("#create-error").textContent = "";
-    $("#start-conversation").disabled = !cryptoClient;
+    $("#start-conversation").disabled = !cryptoClient || selectedMembers.length === 0;
     createDialog.showModal();
     $("#member-input").focus();
   }
@@ -987,7 +988,10 @@
       authView.hidden = false;
       currentUser = null;
       cryptoClient = null;
+      selectedConversation = null;
       conversations = [];
+      if (messagePollTimer) clearInterval(messagePollTimer);
+      messagePollTimer = null;
       if (incomingCallTimer) clearInterval(incomingCallTimer);
       incomingCallTimer = null;
       await teardownCall(true);
