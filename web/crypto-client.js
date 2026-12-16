@@ -73,15 +73,10 @@ export async function initializeCrypto(accountId, request) {
         body: JSON.stringify({}),
       });
     } catch (error) {
-      if (error.status !== 409) {
-        const devices = await request("/api/devices");
-        if (!devices.some(device => device.id === deviceId)) {
-          throw new Error("Cet appareil a été révoqué. Il faut en enregistrer un nouveau ; ses anciennes clés ne seront pas réutilisées.");
-        }
-      } else {
-        const devices = await request("/api/devices");
-        if (!devices.some(device => device.id === deviceId)) throw error;
+      if (error.status === 404) {
+        throw new Error("Cet appareil a été révoqué ou supprimé. Ses anciennes clés ne seront pas réutilisées.");
       }
+      throw error;
     }
     const identity = localState.identity;
     const signaturePublicKey = localState.signaturePublicKey;
