@@ -113,7 +113,8 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_token" | jq -e --arg username "$username" '.user.username == $username'
       - name: Verify private conversations, message operations and encrypted attachments
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'echo "SMOKE FAILURE line $LINENO: $BASH_COMMAND" >&2' ERR
           origin='https://lauwk.voxy-bot.xyz'
           password="C1-ci-'quoted-password-2026"
           register_account() {
@@ -227,8 +228,20 @@ jobs:
           token3="$(register_account "$user2" recreated)"
           test -n "$token3"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth1" | jq -e --arg group "$group_id" 'any(.[]; .id == $group and .kind == "group" and (.members | length == 1))'
-          direct_again="$(curl --fail --silent --show-error --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$(jq -cn --arg username "$user2" '{username:$username}')")"
-          test "$(jq -r '.id' <<< "$direct_again")" != "$conversation"
+          direct_again="$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$(jq -cn --arg username "$user2" '{username:$username}')")"
+          echo "direct recreation response: $direct_again"
+          direct_status="${direct_again##*HTTP_STATUS:}"
+          direct_body="${direct_again%
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE "http://127.0.0.1:6410/api/devices/$device_id" --header "Origin: $origin" --header "$auth1")"
+          test "$status" = "204"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth1")"
+          test "$status" = "401"
+      - name: Remove smoke-test container
+        if: always()
+        run: docker rm -f lauwk-smoke || true
+\n'HTTP_STATUS:*}"
+          test "$direct_status" = "201" || test "$direct_status" = "200"
+          test "$(jq -r '.id' <<< "$direct_body")" != "$conversation"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE "http://127.0.0.1:6410/api/devices/$device_id" --header "Origin: $origin" --header "$auth1")"
           test "$status" = "204"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth1")"
