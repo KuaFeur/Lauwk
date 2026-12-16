@@ -687,6 +687,8 @@
 
   async function uploadEncryptedAttachment(file) {
     if (!cryptoClient || !selectedConversation) return;
+    const conversation = selectedConversation;
+    const client = cryptoClient;
     const attachButton = $("#attach-button");
     const sendButton = $("#composer-send");
     attachButton.disabled = true;
@@ -694,7 +696,7 @@
     let uploadId = null;
     let messageSent = false;
     try {
-      if (!cryptoClient.hasGroup(selectedConversation.id)) throw new Error("Le chiffrement de cette conversation n’est pas encore initialisé.");
+      if (!client.hasGroup(conversation.id)) throw new Error("Le chiffrement de cette conversation n’est pas encore initialisé.");
       const config = await request("/api/attachments/config");
       if (!file.size || file.size > config.max_file_bytes) {
         throw new Error("Le fichier doit peser au maximum 500 Mo.");
@@ -708,8 +710,8 @@
       const upload = await request("/api/attachments/uploads", {
         method: "POST",
         body: JSON.stringify({
-          conversation_id: selectedConversation.id,
-          device_id: cryptoClient.deviceId,
+          conversation_id: conversation.id,
+          device_id: client.deviceId,
           size_bytes: encryptedSize,
           sha256: null,
         }),
@@ -725,7 +727,7 @@
         const ciphertext = new Uint8Array(await crypto.subtle.encrypt({
           name: "AES-GCM",
           iv: attachmentIv(noncePrefix, index),
-          additionalData: attachmentAad(selectedConversation.id, upload.id, index, chunkCount, file.size),
+          additionalData: attachmentAad(conversation.id, upload.id, index, chunkCount, file.size),
         }, key, plaintext));
         const response = await fetch("/api/attachments/uploads/" + encodeURIComponent(upload.id) + "/chunks/" + index, {
           method: "PUT",
@@ -749,9 +751,9 @@
       const metadata = {
         type: "attachment",
         attachment_id: upload.id,
-        conversation_id: selectedConversation.id,
-        key: cryptoClient.encodeEnvelope(keyBytes),
-        nonce_prefix: cryptoClient.encodeEnvelope(noncePrefix),
+        conversation_id: conversation.id,
+        key: client.encodeEnvelope(keyBytes),
+        nonce_prefix: client.encodeEnvelope(noncePrefix),
         file_name: file.name,
         mime_type: file.type || "application/octet-stream",
         plaintext_size: file.size,
@@ -760,24 +762,24 @@
         chunk_count: chunkCount,
       };
       const messageId = crypto.randomUUID();
-      const encrypted = await cryptoClient.encryptMessage(
-        selectedConversation.id,
+      const encrypted = await client.encryptMessage(
+        conversation.id,
         new TextEncoder().encode(JSON.stringify(metadata)),
         messageId,
       );
-      const envelope = cryptoClient.wrapEnvelope("application", encrypted);
-      const result = await request("/api/conversations/" + encodeURIComponent(selectedConversation.id) + "/messages", {
+      const envelope = client.wrapEnvelope("application", encrypted);
+      const result = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages", {
         method: "POST",
         body: JSON.stringify({
           id: messageId,
-          device_id: cryptoClient.deviceId,
+          device_id: client.deviceId,
           protocol_version: 1,
-          envelope: cryptoClient.encodeEnvelope(envelope),
+          envelope: client.encodeEnvelope(envelope),
           reply_to_message_id: replyTarget?.id || null,
           attachment_ids: [upload.id],
         }),
       });
-      await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(result));
+      await client.markProcessed(conversation.id, messageVersionKey(result));
       messageSent = true;
       replyTarget = null;
       $("#reply-preview").hidden = true;
@@ -790,8 +792,8 @@
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Transfert impossible : " + error.message;
     } finally {
-      attachButton.disabled = !cryptoClient || !selectedConversation || !cryptoClient.hasGroup(selectedConversation.id);
-      sendButton.disabled = !cryptoClient || !selectedConversation || !cryptoClient.hasGroup(selectedConversation.id);
+      attachButton.disabled = !cryptoClient || !selectedConversation || !client.hasGroup(conversation.id);
+      sendButton.disabled = !cryptoClient || !selectedConversation || !client.hasGroup(conversation.id);
       $("#attachment-input").value = "";
     }
   }
@@ -839,6 +841,8 @@
 
   async function sendChatMessage() {
     if (!cryptoClient || !selectedConversation) return;
+    const conversation = selectedConversation;
+    const client = cryptoClient;
     const input = $("#message-input");
     const send = $("#composer-send");
     const text = input.value.trim();
@@ -852,24 +856,24 @@
     send.disabled = true;
     try {
       const id = crypto.randomUUID();
-      const encrypted = await cryptoClient.encryptMessage(selectedConversation.id, bytes, id);
-      const envelope = cryptoClient.wrapEnvelope("application", encrypted);
-      const result = await request("/api/conversations/" + encodeURIComponent(selectedConversation.id) + "/messages", {
+      const encrypted = await client.encryptMessage(conversation.id, bytes, id);
+      const envelope = client.wrapEnvelope("application", encrypted);
+      const result = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages", {
         method: "POST",
         body: JSON.stringify({
           id,
-          device_id: cryptoClient.deviceId,
+          device_id: client.deviceId,
           protocol_version: 1,
-          envelope: cryptoClient.encodeEnvelope(envelope),
+          envelope: client.encodeEnvelope(envelope),
           reply_to_message_id: replyTarget?.id || null,
           attachment_ids: [],
         }),
       });
-      await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(result));
+      await client.markProcessed(conversation.id, messageVersionKey(result));
       input.value = "";
       replyTarget = null;
       $("#reply-preview").hidden = true;
-      await loadConversationMessages(selectedConversation);
+      await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Envoi impossible : " + error.message;
