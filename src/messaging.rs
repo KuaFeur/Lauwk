@@ -757,16 +757,12 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
     conversation_response(&state, id, StatusCode::CREATED).await
 }
 
-async fn require_group_owner(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT cm.role FROM conversation_members cm JOIN conversations c ON c.id=cm.conversation_id \
-         WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND cm.left_at IS NULL AND c.kind='group'"
-    ).bind(conversation_id).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?;
-    match role.as_deref() {
-        Some("owner") => Ok(()),
-        Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire du groupe peut effectuer le renouvellement cryptographique.")),
-        None => Err(ApiError::new(StatusCode::NOT_FOUND, "Groupe introuvable.")),
-    }
+async fn require_group_member(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
+    require_member(state, user_id, conversation_id).await?;
+    let is_group: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=$1 AND kind='group')"
+    ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if is_group { Ok(()) } else { Err(ApiError::new(StatusCode::NOT_FOUND, "Groupe introuvable.")) }
 }
 
 async fn claim_group_member_removals(
@@ -1121,11 +1117,11 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
         "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL)"
     ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     if pending_member_removal {
-        let role: String = sqlx::query_scalar(
-            "SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL"
-        ).bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+        let claimed_by_this_device: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL AND claimed_by_device_id=$2 AND claim_expires_at>NOW())"
+        ).bind(conversation_id).bind(input.device_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
         let is_commit = envelope.get(..5) == Some(&[0x4c, 0x57, 0x4b, 0x31, 0x02][..]);
-        if role != "owner" || !is_commit {
+        if !claimed_by_this_device || !is_commit {
             return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant tout nouvel envoi."));
         }
     }
