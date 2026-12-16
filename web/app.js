@@ -314,6 +314,35 @@
     }
   }
 
+  async function ensurePrivateConversationReady(conversation) {
+    let messages = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
+    let hasGroup = cryptoClient.hasGroup(conversation.id);
+    if (!hasGroup && messages.length) {
+      await processConversationEvents(
+        conversation,
+        messages.map(message => ({ ...message, eventType: "message" }))
+      );
+      hasGroup = cryptoClient.hasGroup(conversation.id);
+    }
+    if (!hasGroup && messages.length === 0) {
+      const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
+      if (ownMembership?.role === "owner") {
+        await bootstrapConversationGroup(conversation);
+        hasGroup = cryptoClient.hasGroup(conversation.id);
+      }
+    }
+    if (!hasGroup) {
+      throw new Error("Cette conversation privée attend encore une invitation chiffrée depuis un appareil déjà connecté.");
+    }
+    if (!joinedDeviceConversations.has(conversation.id)) {
+      await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
+        method: "POST", body: JSON.stringify({}),
+      });
+      joinedDeviceConversations.add(conversation.id);
+    }
+    await invitePendingDevices(conversation);
+  }
+
   async function bootstrapConversationGroup(conversation) {
     const client = cryptoClient;
     await client.createGroup(conversation.id);
@@ -1023,11 +1052,7 @@
           const direct = await request("/api/conversations/direct", {
             method: "POST", body: JSON.stringify({ username }),
           });
-          if (!cryptoClient.hasGroup(direct.id)) {
-            await bootstrapConversationGroup(direct);
-          } else {
-            await invitePendingDevices(direct);
-          }
+          await ensurePrivateConversationReady(direct);
           const messageId = crypto.randomUUID();
           const invitationCard = {
             type: "lauwk_group_invitation",
