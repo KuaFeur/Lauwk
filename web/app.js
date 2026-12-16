@@ -638,6 +638,7 @@
     const updated = window.prompt("Modifier le message", message.localText || "");
     if (updated == null || updated.trim() === "" || updated === message.localText) return;
     try {
+      const previousText = message.localText || "";
       const encrypted = await cryptoClient.encryptMessage(
         selectedConversation.id,
         new TextEncoder().encode(updated),
@@ -655,6 +656,7 @@
       if (changed) await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(changed));
       await loadConversationMessages(selectedConversation);
     } catch (error) {
+      try { await cryptoClient.saveLocalMessage(message.id, message.localText || ""); } catch {}
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Modification impossible : " + error.message;
     }
