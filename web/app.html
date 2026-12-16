@@ -2,87 +2,170 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#062D2B">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101916">
   <meta name="robots" content="noindex, nofollow">
-  <title>Lauwk — Espace privé</title>
+  <title>Lauwk — Discussions privées</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;450;500;550;600;650;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0" rel="stylesheet">
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/app.js" defer></script>
 </head>
 <body>
-  <main class="shell">
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="Lauwk, accueil"><img src="/assets/lauwk-logo.svg" alt="Lauwk"></a>
-      <span class="top-note">MESSAGERIE PRIVÉE</span>
-    </header>
-
-    <section class="auth-layout" id="auth-view" aria-labelledby="page-title">
-      <div class="intro">
-        <p class="eyebrow">VOTRE ESPACE PERSONNEL</p>
-        <h1 id="page-title">Votre espace<br>se prépare.</h1>
-        <p class="intro-copy">Connectez-vous pour gérer votre compte. La messagerie privée est encore en développement.</p>
-        <div class="privacy-note">
-          <span class="privacy-mark" aria-hidden="true"></span>
-          <span>Les conversations ne sont pas encore chiffrées de bout en bout.</span>
-        </div>
-        <p class="hint" role="note">N'utilisez pas cette version pour transmettre des informations sensibles. Le protocole cryptographique et l'interface de messagerie ne sont pas encore intégrés.</p>
+  <main class="auth-screen" id="auth-view">
+    <div class="auth-brand"><img src="/assets/lauwk-logo.svg" alt="Lauwk"></div>
+    <section class="auth-card">
+      <div class="auth-kicker">VOTRE ESPACE PRIVÉ</div>
+      <h1 id="auth-title">Ravi de vous revoir.</h1>
+      <p class="auth-lead">Retrouvez vos conversations dans un espace conçu autour de votre vie privée.</p>
+      <div class="auth-tabs" role="tablist" aria-label="Authentification">
+        <button class="auth-tab active" id="login-tab" type="button" role="tab" aria-selected="true">Connexion</button>
+        <button class="auth-tab" id="register-tab" type="button" role="tab" aria-selected="false">Inscription</button>
       </div>
+      <div id="auth-status" class="notice" role="status" aria-live="polite" hidden></div>
+      <form id="login-panel" class="auth-form">
+        <label for="login-username">Pseudonyme</label>
+        <input id="login-username" name="username" autocomplete="username" minlength="3" maxlength="24" required placeholder="Votre pseudonyme">
+        <label for="login-password">Mot de passe</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required placeholder="Votre mot de passe">
+        <button class="primary-button" type="submit">Se connecter <span class="material-symbols-rounded">arrow_forward</span></button>
+      </form>
+      <form id="register-panel" class="auth-form" hidden>
+        <label for="register-username">Pseudonyme</label>
+        <input id="register-username" name="username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,22}[A-Za-z0-9]" required placeholder="Choisissez un pseudonyme">
+        <p class="field-help">3 à 24 caractères : lettres, chiffres, point, tiret ou tiret bas.</p>
+        <label for="register-password">Mot de passe</label>
+        <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required placeholder="12 caractères minimum">
+        <button class="primary-button" type="submit">Créer mon compte <span class="material-symbols-rounded">arrow_forward</span></button>
+      </form>
+      <p class="auth-legal">En continuant, vous acceptez les <a href="/conditions">conditions d’utilisation</a> et la <a href="/confidentialite">politique de confidentialité</a>.</p>
+    </section>
+    <p class="auth-footer">LAUWK <span>·</span> MESSAGERIE PRIVÉE</p>
+  </main>
 
-      <section class="auth-card" aria-label="Authentification">
-        <div class="tabs" role="tablist" aria-label="Choisir une action">
-          <button class="tab is-active" id="login-tab" type="button" role="tab" aria-selected="true" aria-controls="login-panel">Connexion</button>
-          <button class="tab" id="register-tab" type="button" role="tab" aria-selected="false" aria-controls="register-panel">Inscription</button>
+  <div class="app-shell" id="app-view" hidden>
+    <aside class="rail" aria-label="Navigation principale">
+      <a class="rail-brand" href="/" aria-label="Lauwk"><img src="/assets/lauwk-logo.svg" alt=""></a>
+      <nav class="rail-nav">
+        <button class="nav-item active" data-page="discussions" aria-label="Discussions" aria-current="page"><span class="material-symbols-rounded">forum</span><span class="nav-label">Discussions</span></button>
+        <button class="nav-item" data-page="calls" aria-label="Appels"><span class="material-symbols-rounded">call</span><span class="nav-label">Appels</span></button>
+        <button class="nav-item" data-page="you" aria-label="Vous"><span class="profile-avatar nav-avatar" id="nav-avatar">?</span><span class="nav-label">Vous</span></button>
+      </nav>
+      <div class="rail-bottom"><span class="rail-status-dot"></span><span class="rail-status-text">Espace privé</span></div>
+    </aside>
+
+    <section class="workspace">
+      <section class="page page-discussions active" id="page-discussions" aria-label="Discussions">
+        <aside class="conversation-pane">
+          <header class="pane-header">
+            <div><p class="eyebrow">VOTRE ESPACE</p><h1>Discussions</h1></div>
+            <button class="icon-button create-button" id="create-button" aria-label="Créer une discussion" title="Nouvelle discussion"><span class="material-symbols-rounded">edit_square</span></button>
+          </header>
+          <div class="search-wrap"><span class="material-symbols-rounded">search</span><input id="conversation-search" type="search" placeholder="Rechercher une discussion" aria-label="Rechercher une discussion"></div>
+          <div class="list-tabs" role="tablist" aria-label="Filtrer les discussions">
+            <button class="list-tab selected" data-filter="all" role="tab" aria-selected="true">Toutes</button>
+            <button class="list-tab" data-filter="direct" role="tab" aria-selected="false">Privées</button>
+            <button class="list-tab" data-filter="group" role="tab" aria-selected="false">Groupes</button>
+          </div>
+          <div class="conversation-list" id="conversation-list">
+            <div class="list-empty"><span class="material-symbols-rounded">forum</span><strong>Vos discussions apparaîtront ici</strong><p>Commencez une conversation privée ou créez un groupe.</p><button class="text-button" id="empty-create">Créer une discussion <span class="material-symbols-rounded">arrow_forward</span></button></div>
+          </div>
+          <div class="pane-footer"><span class="secure-mark"><span class="material-symbols-rounded">lock</span></span><span>Vos échanges sont privés</span></div>
+        </aside>
+
+        <section class="chat-pane" id="chat-pane">
+          <header class="chat-header" id="chat-header" hidden>
+            <button class="icon-button back-button" id="back-to-list" aria-label="Retour aux discussions"><span class="material-symbols-rounded">arrow_back</span></button>
+            <div class="chat-peer-avatar" id="chat-avatar">?</div>
+            <div class="chat-peer-info"><strong id="chat-title">Discussion</strong><span id="chat-subtitle">Conversation privée</span></div>
+            <div class="chat-header-actions"><span class="encryption-indicator"><span class="material-symbols-rounded">lock</span><span>Privé</span></span><button class="icon-button call-button" id="call-button" title="Appeler" aria-label="Appeler"><span class="material-symbols-rounded">call</span></button></div>
+          </header>
+          <div class="chat-empty" id="chat-empty">
+            <div class="empty-art"><span class="material-symbols-rounded">forum</span><i></i></div>
+            <p class="eyebrow">VOTRE ESPACE PRIVÉ</p>
+            <h2>Tout commence<br>par une conversation.</h2>
+            <p>Choisissez une discussion dans la liste ou créez un nouvel échange privé.</p>
+            <button class="primary-button compact" id="empty-create-main">Nouvelle discussion <span class="material-symbols-rounded">arrow_forward</span></button>
+          </div>
+          <div class="message-area" id="message-area" hidden>
+            <div class="message-placeholder"><span class="material-symbols-rounded">shield_lock</span><strong>Votre espace de conversation</strong><p>Le protocole de chiffrement et la synchronisation des messages doivent être initialisés sur cet appareil avant tout envoi.</p><span class="setup-state">EN ATTENTE DE L’INITIALISATION CRYPTOGRAPHIQUE</span></div>
+          </div>
+          <form class="composer" id="composer" hidden>
+            <button type="button" class="icon-button composer-attach" id="attach-button" aria-label="Joindre un fichier" title="Joindre un fichier"><span class="material-symbols-rounded">attach_file</span></button>
+            <input id="attachment-input" type="file" hidden>
+            <input id="message-input" type="text" placeholder="Écrire un message…" disabled aria-label="Écrire un message">
+            <button type="button" class="icon-button composer-send" disabled aria-label="Envoyer"><span class="material-symbols-rounded">send</span></button>
+          </form>
+        </section>
+      </section>
+
+      <section class="page secondary-page" id="page-calls" aria-label="Appels" hidden>
+        <header class="section-header"><div><p class="eyebrow">VOTRE ACTIVITÉ</p><h1>Appels</h1><p>Retrouvez ici vos appels récents et manqués.</p></div></header>
+        <div class="section-content">
+          <div class="feature-empty"><div class="feature-icon"><span class="material-symbols-rounded">call</span></div><h2>Vos appels, au même endroit.</h2><p>L’historique apparaîtra ici lorsque les appels seront disponibles dans Lauwk.</p><span class="coming-soon">APPELS BIENTÔT DISPONIBLES</span></div>
         </div>
+      </section>
 
-        <div id="status" class="status" role="status" aria-live="polite" hidden></div>
-
-        <form id="login-panel" class="auth-form" autocomplete="on">
-          <div class="form-heading">
-            <h2>Bon retour.</h2>
-            <p>Accédez à votre compte Lauwk.</p>
-          </div>
-          <label for="login-username">Pseudonyme</label>
-          <input id="login-username" name="username" type="text" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,22}[A-Za-z0-9]" required placeholder="Votre pseudonyme">
-          <label for="login-password">Mot de passe</label>
-          <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required placeholder="Votre mot de passe">
-          <button class="submit" type="submit">Se connecter <span aria-hidden="true">→</span></button>
-        </form>
-
-        <form id="register-panel" class="auth-form" autocomplete="on" hidden>
-          <div class="form-heading">
-            <h2>Créer votre compte.</h2>
-            <p>Quelques informations suffisent pour commencer.</p>
-          </div>
-          <label for="register-username">Pseudonyme</label>
-          <input id="register-username" name="username" type="text" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,22}[A-Za-z0-9]" required placeholder="Choisissez un pseudonyme">
-          <p class="hint">3 à 24 caractères : lettres, chiffres, point, tiret ou tiret bas.</p>
-          <label for="register-password">Mot de passe</label>
-          <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required placeholder="12 caractères minimum">
-          <p class="hint">Utilisez au moins 12 caractères. Ne réutilisez pas un mot de passe déjà utilisé ailleurs.</p>
-          <button class="submit" type="submit">Créer mon compte <span aria-hidden="true">→</span></button>
-        </form>
-
-        <div id="account-panel" class="account-panel" hidden>
-          <div class="account-mark" aria-hidden="true">L</div>
-          <div class="form-heading">
-            <h2>Votre compte est prêt.</h2>
-            <p>La messagerie privée n'est pas encore disponible.</p>
-          </div>
-          <dl class="account-details">
-            <div><dt>Pseudonyme</dt><dd id="account-name"></dd></div>
-          </dl>
-          <button class="submit secondary" id="logout-button" type="button">Se déconnecter</button>
-          <p class="hint">Aucun message ne peut encore être envoyé depuis cette interface.</p>
+      <section class="page secondary-page" id="page-you" aria-label="Vous" hidden>
+        <header class="section-header"><div><p class="eyebrow">VOTRE COMPTE</p><h1>Vous</h1><p>Votre profil, votre sécurité et vos préférences.</p></div></header>
+        <div class="profile-overview">
+          <div class="profile-avatar profile-avatar-large" id="profile-avatar">?</div>
+          <div class="profile-identity"><h2 id="profile-username">Votre pseudonyme</h2><p>Compte Lauwk</p></div>
+          <button class="outline-button" id="edit-profile-button" disabled><span class="material-symbols-rounded">edit</span> Modifier le profil</button>
         </div>
-        <p class="legal">En continuant, vous acceptez nos <a href="/conditions">conditions d’utilisation</a> et notre <a href="/confidentialite">politique de confidentialité</a>.</p>
+        <div class="settings-grid">
+          <section class="settings-card">
+            <div class="settings-card-heading"><span class="material-symbols-rounded">person</span><div><h2>Profil</h2><p>Les informations visibles par vos contacts.</p></div></div>
+            <div class="setting-row"><div><strong>Photo de profil</strong><span>Personnalisez votre avatar.</span></div><button class="outline-button small" disabled>Modifier</button></div>
+            <div class="setting-row"><div><strong>Pseudonyme</strong><span id="settings-username">—</span></div><span class="setting-lock">Non modifiable</span></div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-heading"><span class="material-symbols-rounded">security</span><div><h2>Sécurité</h2><p>Protégez l’accès à votre compte.</p></div></div>
+            <button class="setting-row setting-action" id="passkey-button"><div><strong>Clés d’accès</strong><span>Se connecter avec une passkey.</span></div><span class="material-symbols-rounded">chevron_right</span></button>
+            <button class="setting-row setting-action" id="twofa-button"><div><strong>Authentification à deux facteurs</strong><span>Application OTP ou clé d’accès.</span></div><span class="material-symbols-rounded">chevron_right</span></button>
+            <button class="setting-row setting-action" id="devices-button"><div><strong>Appareils connectés</strong><span>Consultez et révoquez vos appareils.</span></div><span class="material-symbols-rounded">chevron_right</span></button>
+            <button class="setting-row setting-action" id="blocked-button"><div><strong>Comptes bloqués</strong><span>Gérez les personnes bloquées.</span></div><span class="material-symbols-rounded">chevron_right</span></button>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-heading"><span class="material-symbols-rounded">palette</span><div><h2>Apparence</h2><p>Choisissez votre thème.</p></div></div>
+            <div class="theme-switch" role="group" aria-label="Thème de l’application"><button class="theme-option active" data-theme="dark"><span class="material-symbols-rounded">dark_mode</span>Sombre</button><button class="theme-option" data-theme="light"><span class="material-symbols-rounded">light_mode</span>Clair</button><button class="theme-option" data-theme="system"><span class="material-symbols-rounded">contrast</span>Système</button></div>
+          </section>
+          <section class="settings-card account-danger">
+            <div class="settings-card-heading"><span class="material-symbols-rounded">delete_forever</span><div><h2>Zone sensible</h2><p>Actions irréversibles sur votre compte.</p></div></div>
+            <div class="setting-row"><div><strong>Supprimer mon compte</strong><span>Suppression définitive de votre compte et de ses données personnelles.</span></div><button class="danger-button" id="delete-account-button" disabled>Supprimer</button></div>
+          </section>
+        </div>
+        <div class="you-footer"><button class="text-button" id="logout-button"><span class="material-symbols-rounded">logout</span> Se déconnecter</button><span>Lauwk · Espace privé</span></div>
       </section>
     </section>
 
-    <footer><span>© Lauwk</span><a href="/">Retour au site</a></footer>
-  </main>
+    <nav class="mobile-nav" aria-label="Navigation principale">
+      <button class="mobile-nav-item active" data-page="discussions" aria-current="page"><span class="material-symbols-rounded">forum</span><span>Discussions</span></button>
+      <button class="mobile-nav-item" data-page="calls"><span class="material-symbols-rounded">call</span><span>Appels</span></button>
+      <button class="mobile-nav-item" data-page="you"><span class="profile-avatar mobile-avatar" id="mobile-avatar">?</span><span>Vous</span></button>
+    </nav>
+  </div>
+
+  <dialog class="modal" id="create-dialog">
+    <form method="dialog" class="modal-card" id="create-form">
+      <div class="modal-top"><div><p class="eyebrow">NOUVEL ÉCHANGE</p><h2>Créer une discussion</h2></div><button class="icon-button" value="cancel" aria-label="Fermer"><span class="material-symbols-rounded">close</span></button></div>
+      <p class="modal-copy">Ajoutez une personne pour démarrer un message privé, ou plusieurs pour créer un groupe.</p>
+      <label for="member-input">Pseudonyme</label>
+      <div class="member-entry"><input id="member-input" type="text" minlength="3" maxlength="24" placeholder="Saisir un pseudonyme" autocomplete="off"><button type="button" id="add-member" class="outline-button">Ajouter</button></div>
+      <div id="selected-members" class="selected-members" aria-live="polite"></div>
+      <div class="modal-hint"><span class="material-symbols-rounded">info</span><span>La création sera activée après l’initialisation cryptographique de cet appareil.</span></div>
+      <button type="button" class="primary-button" id="start-conversation" disabled>Continuer <span class="material-symbols-rounded">arrow_forward</span></button>
+      <p class="modal-error" id="create-error" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="settings-dialog">
+    <form method="dialog" class="modal-card">
+      <div class="modal-top"><div><p class="eyebrow">PARAMÈTRES DU COMPTE</p><h2 id="settings-dialog-title">Paramètres</h2></div><button class="icon-button" value="cancel" aria-label="Fermer"><span class="material-symbols-rounded">close</span></button></div>
+      <div id="settings-dialog-content" class="settings-dialog-content"></div>
+    </form>
+  </dialog>
 </body>
 </html>
