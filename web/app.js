@@ -271,8 +271,13 @@
   async function pollCallSignals() {
     if (!activeCall || !callConnection) return;
     try {
-      const signals = await request("/api/calls/" + encodeURIComponent(activeCall.id) + "/signals?after=" + callSignalCursor);
-      for (const signal of signals) {
+      const batch = await request("/api/calls/" + encodeURIComponent(activeCall.id) + "/signals?after=" + callSignalCursor);
+      if (["ended", "missed", "declined"].includes(batch.status)) {
+        $("#call-dialog-status").textContent = batch.status === "missed" ? "Appel manqué." : "Appel terminé.";
+        await teardownCall(false);
+        return;
+      }
+      for (const signal of batch.signals) {
         callSignalCursor = Math.max(callSignalCursor, signal.id);
         if (signal.kind === "offer" && !activeCall.initiator) {
           await callConnection.setRemoteDescription(signal.payload);
