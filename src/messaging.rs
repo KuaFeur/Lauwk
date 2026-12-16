@@ -231,6 +231,9 @@ struct MessageQuery { before: Option<Uuid> }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(Serialize)]
+struct IceServersResponse { ice_servers: Vec<serde_json::Value>, turn_configured: bool }
+
 struct CallRequest { conversation_id: Uuid, call_type: String }
 
 #[derive(Deserialize)]
@@ -340,6 +343,7 @@ pub fn router(state: MessagingState) -> Router {
         .route("/messages/{id}/reactions", get(list_reactions).post(add_reaction))
         .route("/conversations/{id}/reactions", get(list_conversation_reactions))
         .route("/reactions/{id}", delete(remove_reaction))
+        .route("/calls/ice-servers", get(get_ice_servers))
         .route("/calls", post(create_call))
         .route("/calls/incoming", get(list_incoming_calls))
         .route("/calls/recent", get(list_recent_calls))
@@ -937,6 +941,39 @@ async fn remove_reaction(State(state):State<MessagingState>,Path(reaction_id):Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
+
+async fn get_ice_servers(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<IceServersResponse>, ApiError> {
+    let user_id = current_user(&state, &headers).await?;
+    let mut ice_servers = vec![serde_json::json!({ "urls": "stun:stun.l.google.com:19302" })];
+    if std::env::var("TURN_ENABLED").is_ok_and(|value| value.eq_ignore_ascii_case("true")) {
+        let urls = std::env::var("TURN_URLS").map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Les adresses TURN ne sont pas configurées."))?
+            .split(',')
+            .map(str::trim)
+            .filter(|value| value.starts_with("turn:") || value.starts_with("turns:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let secret = std::env::var("TURN_SHARED_SECRET").map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Le secret TURN n’est pas configuré."))?;
+        if urls.is_empty() || secret.len() < 32 {
+            return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "La configuration TURN est invalide."));
+        }
+        let expiry = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() + 3600;
+        let username = format!("{expiry}:{}", user_id.simple());
+        let mut mac = Hmac::<Sha1>::new_from_slice(secret.as_bytes()).map_err(|_| ApiError::internal())?;
+        mac.update(username.as_bytes());
+        let credential = STANDARD.encode(mac.finalize().into_bytes());
+        ice_servers.push(serde_json::json!({
+            "urls": urls,
+            "username": username,
+            "credential": credential,
+        }));
+        Ok(Json(IceServersResponse { ice_servers, turn_configured: true }))
+    } else {
+        Ok(Json(IceServersResponse { ice_servers, turn_configured: false }))
+    }
+}
 
 async fn create_call(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<CallRequest>) -> Result<(StatusCode, Json<CallCreated>), ApiError> {
     require_origin(&state, &headers)?;
