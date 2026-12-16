@@ -25,6 +25,8 @@
   let pendingIceCandidates = [];
   let callSignalTimer = null;
   let incomingCallTimer = null;
+  let messagePollTimer = null;
+  let loadingMessages = false;
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -140,7 +142,11 @@
       if (selected) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    if (page !== "discussions") $("#page-discussions").classList.remove("chat-open");
+    if (page !== "discussions") {
+      $("#page-discussions").classList.remove("chat-open");
+      if (messagePollTimer) clearInterval(messagePollTimer);
+      messagePollTimer = null;
+    }
     if (page === "calls") loadCallHistory();
   }
 
@@ -235,6 +241,253 @@
     }
   }
 
+  function messageVersionKey(message) {
+    return message.id + ":" + (message.edited_at || "") + ":" + (message.deleted ? "1" : "0");
+  }
+
+  async function sendProtocolEnvelope(conversationId, kind, payload) {
+    const id = crypto.randomUUID();
+    const envelope = cryptoClient.wrapEnvelope(kind, payload);
+    const result = await request("/api/conversations/" + encodeURIComponent(conversationId) + "/messages", {
+      method: "POST",
+      body: JSON.stringify({
+        id,
+        device_id: cryptoClient.deviceId,
+        protocol_version: 1,
+        envelope: cryptoClient.encodeEnvelope(envelope),
+        reply_to_message_id: null,
+        attachment_ids: [],
+      }),
+    });
+    await cryptoClient.markProcessed(conversationId, messageVersionKey(result));
+    return result;
+  }
+
+  async function bootstrapConversationGroup(conversation) {
+    const ownDevices = await request("/api/devices");
+    const targets = ownDevices
+      .filter(device => device.id !== cryptoClient.deviceId)
+      .map(device => ({ device_id: device.id, bundle: device.bundle, username: currentUser.username }));
+    for (const member of conversation.members || []) {
+      if (member.user_id === currentUser.id) continue;
+      const bundles = await request("/api/users/" + encodeURIComponent(member.username) + "/devices");
+      if (!bundles.length) throw new Error("Aucun appareil sécurisé n’est enregistré pour " + member.username + ".");
+      bundles.forEach(bundle => targets.push({ device_id: bundle.device_id, bundle: bundle.bundle, username: member.username }));
+    }
+    const unique = [...new Map(targets.map(device => [device.device_id, device])).values()];
+    if (!unique.length) throw new Error("Aucun autre appareil ne peut rejoindre cette conversation.");
+    await cryptoClient.createGroup(conversation.id);
+    for (const target of unique) {
+      const keyPackage = cryptoClient.decodeBundle(target.bundle);
+      const { commit, welcome } = await cryptoClient.addMember(conversation.id, keyPackage);
+      await sendProtocolEnvelope(conversation.id, "commit", commit);
+      await cryptoClient.mergePendingCommit(conversation.id);
+      await sendProtocolEnvelope(conversation.id, "welcome", welcome);
+    }
+  }
+
+  async function processConversationMessages(conversation, messages) {
+    let hasGroup = cryptoClient.hasGroup(conversation.id);
+    const ordered = messages.slice().reverse();
+    for (const message of ordered) {
+      const key = messageVersionKey(message);
+      if (cryptoClient.isProcessed(conversation.id, key)) continue;
+      if (message.deleted) {
+        await cryptoClient.markProcessed(conversation.id, key);
+        continue;
+      }
+      let envelope;
+      try { envelope = cryptoClient.unwrapEnvelope(message.envelope); }
+      catch (error) {
+        await cryptoClient.markProcessed(conversation.id, key);
+        continue;
+      }
+
+      if (!hasGroup) {
+        if (envelope.kind === "welcome") {
+          try {
+            await cryptoClient.processWelcome(envelope.payload, conversation.id, key);
+            hasGroup = true;
+            await cryptoClient.refreshKeyPackage();
+          } catch {
+            await cryptoClient.markProcessed(conversation.id, key);
+          }
+        } else {
+          await cryptoClient.markProcessed(conversation.id, key);
+        }
+        continue;
+      }
+
+      if (envelope.kind === "welcome") {
+        await cryptoClient.markProcessed(conversation.id, key);
+      } else if (envelope.kind === "commit") {
+        await cryptoClient.processMessage(conversation.id, envelope.payload, message.id, key);
+      } else if (envelope.kind === "application" || envelope.kind === "metadata") {
+        if (message.sender_device_id === cryptoClient.deviceId) {
+          await cryptoClient.markProcessed(conversation.id, key);
+        } else {
+          const plaintext = await cryptoClient.processMessage(conversation.id, envelope.payload, message.id, key);
+          if (envelope.kind === "metadata" && plaintext.length) {
+            const metadata = new TextDecoder().decode(plaintext);
+            if (metadata.length <= 128) {
+              $("#chat-title").textContent = metadata;
+              conversation.name = metadata;
+            }
+          }
+        }
+      } else {
+        await cryptoClient.markProcessed(conversation.id, key);
+      }
+    }
+    return hasGroup || cryptoClient.hasGroup(conversation.id);
+  }
+
+  function renderMessageList(conversation, messages) {
+    const list = $("#message-list");
+    list.replaceChildren();
+    for (const message of messages.slice().reverse()) {
+      const item = document.createElement("article");
+      item.className = "message-bubble" + (message.sender_user_id === currentUser.id ? " own" : "");
+      if (message.deleted) {
+        const deleted = document.createElement("p");
+        deleted.className = "message-deleted";
+        deleted.textContent = "Message supprimé";
+        item.append(deleted);
+      } else {
+        const text = document.createElement("p");
+        text.className = "message-text";
+        text.textContent = message.localText || "Contenu local indisponible sur cet appareil.";
+        item.append(text);
+      }
+      const meta = document.createElement("span");
+      const date = new Date(message.created_at);
+      meta.className = "message-meta";
+      meta.textContent = (Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })) + (message.edited_at ? " · Modifié" : "");
+      item.append(meta);
+      list.append(item);
+    }
+    list.scrollTop = list.scrollHeight;
+  }
+
+  async function loadConversationMessages(conversation) {
+    if (!cryptoClient || loadingMessages || !conversation) return;
+    loadingMessages = true;
+    const input = $("#message-input");
+    const send = $("#composer-send");
+    input.disabled = true;
+    send.disabled = true;
+    try {
+      let messages = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
+      let hasGroup = await processConversationMessages(conversation, messages);
+      if (!hasGroup && messages.length === 0) {
+        const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
+        if (ownMembership?.role === "owner") {
+          $("#crypto-status").hidden = false;
+          $("#crypto-status").textContent = "Création du groupe chiffré et invitation des appareils…";
+          await bootstrapConversationGroup(conversation);
+          $("#crypto-status").hidden = true;
+          messages = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
+          hasGroup = await processConversationMessages(conversation, messages);
+        }
+      }
+      if (!hasGroup) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "En attente d’une invitation chiffrée depuis un appareil déjà membre de cette conversation.";
+      } else {
+        $("#crypto-status").hidden = true;
+      }
+      for (const message of messages) {
+        if (message.deleted) continue;
+        try {
+          const envelope = cryptoClient.unwrapEnvelope(message.envelope);
+          if (envelope.kind !== "application") continue;
+          if (message.sender_device_id === cryptoClient.deviceId) {
+            message.localText = await cryptoClient.loadLocalMessage(message.id);
+          } else {
+            message.localText = await cryptoClient.loadLocalMessage(message.id);
+          }
+        } catch {}
+      }
+      renderMessageList(conversation, messages);
+      input.disabled = !hasGroup;
+      send.disabled = !hasGroup;
+    } catch (error) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Impossible de charger cette conversation : " + error.message;
+    } finally {
+      loadingMessages = false;
+    }
+  }
+
+  async function sendChatMessage() {
+    if (!cryptoClient || !selectedConversation) return;
+    const input = $("#message-input");
+    const send = $("#composer-send");
+    const text = input.value.trim();
+    if (!text) return;
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length > 1024 * 1024) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Ce message dépasse la taille maximale autorisée.";
+      return;
+    }
+    send.disabled = true;
+    try {
+      const id = crypto.randomUUID();
+      const encrypted = await cryptoClient.encryptMessage(selectedConversation.id, bytes, id);
+      const envelope = cryptoClient.wrapEnvelope("application", encrypted);
+      const result = await request("/api/conversations/" + encodeURIComponent(selectedConversation.id) + "/messages", {
+        method: "POST",
+        body: JSON.stringify({
+          id,
+          device_id: cryptoClient.deviceId,
+          protocol_version: 1,
+          envelope: cryptoClient.encodeEnvelope(envelope),
+          reply_to_message_id: null,
+          attachment_ids: [],
+        }),
+      });
+      await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(result));
+      input.value = "";
+      await loadConversationMessages(selectedConversation);
+    } catch (error) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Envoi impossible : " + error.message;
+    } finally {
+      send.disabled = false;
+      input.focus();
+    }
+  }
+
+  async function createConversationFromSelection() {
+    if (!cryptoClient || selectedMembers.length === 0) return;
+    const button = $("#start-conversation");
+    const error = $("#create-error");
+    button.disabled = true;
+    error.textContent = "Création de la conversation…";
+    try {
+      const conversation = selectedMembers.length === 1
+        ? await request("/api/conversations/direct", {
+            method: "POST",
+            body: JSON.stringify({ username: selectedMembers[0] }),
+          })
+        : await request("/api/conversations/group", {
+            method: "POST",
+            body: JSON.stringify({ members: selectedMembers, device_id: cryptoClient.deviceId }),
+          });
+      const existing = conversations.findIndex(item => item.id === conversation.id);
+      if (existing >= 0) conversations[existing] = conversation;
+      else conversations.unshift(conversation);
+      renderConversationList();
+      createDialog.close();
+      openConversation(conversation);
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function openConversation(conversation) {
     selectedConversation = conversation;
     $("#chat-title").textContent = conversationTitle(conversation);
@@ -250,8 +503,11 @@
     $$(".conversation-item").forEach(item => {
       item.classList.toggle("selected", item.dataset.conversationId === conversation.id);
     });
-    // The crypto/WASM runtime is not yet connected to this view.
-    // No plaintext or placeholder message is ever submitted.
+    if (messagePollTimer) clearInterval(messagePollTimer);
+    loadConversationMessages(conversation);
+    messagePollTimer = setInterval(() => {
+      if (selectedConversation?.id === conversation.id) loadConversationMessages(conversation);
+    }, 3500);
   }
 
   async function sendCallSignal(kind, payload) {
@@ -448,7 +704,7 @@
     renderSelectedMembers();
     $("#member-input").value = "";
     $("#create-error").textContent = "";
-    $("#start-conversation").disabled = true;
+    $("#start-conversation").disabled = !cryptoClient;
     createDialog.showModal();
     $("#member-input").focus();
   }
@@ -471,6 +727,7 @@
       remove.addEventListener("click", () => {
         selectedMembers = selectedMembers.filter(member => member !== username);
         renderSelectedMembers();
+        $("#start-conversation").disabled = !cryptoClient || selectedMembers.length === 0;
       });
       chip.append(label, remove);
       container.append(chip);
@@ -494,8 +751,7 @@
     $("#create-error").textContent = "";
     input.value = "";
     renderSelectedMembers();
-    // Creation remains locked until the client can establish and persist MLS state.
-    $("#start-conversation").disabled = true;
+    $("#start-conversation").disabled = !cryptoClient || selectedMembers.length === 0;
   }
 
   function renderProfileAvatar(user) {
@@ -759,7 +1015,8 @@
   $("#member-input").addEventListener("keydown", event => {
     if (event.key === "Enter") { event.preventDefault(); addMember(); }
   });
-  $("#create-form").addEventListener("submit", event => event.preventDefault());
+  $("#create-form").addEventListener("submit", event => { event.preventDefault(); createConversationFromSelection(); });
+  $("#composer").addEventListener("submit", event => { event.preventDefault(); sendChatMessage(); });
   $("#conversation-search").addEventListener("input", renderConversationList);
   $$(".list-tab").forEach(button => button.addEventListener("click", () => {
     activeFilter = button.dataset.filter;
@@ -770,8 +1027,13 @@
     });
     renderConversationList();
   }));
-  $("#back-to-list").addEventListener("click", () => $("#page-discussions").classList.remove("chat-open"));
+  $("#back-to-list").addEventListener("click", () => {
+    $("#page-discussions").classList.remove("chat-open");
+    if (messagePollTimer) clearInterval(messagePollTimer);
+    messagePollTimer = null;
+  });
   $("#call-button").addEventListener("click", startCall);
+  $("#composer-send").addEventListener("click", sendChatMessage);
   $("#accept-call-button").addEventListener("click", acceptIncomingCall);
   $("#hangup-call-button").addEventListener("click", () => teardownCall(true));
   $("#close-call-dialog").addEventListener("click", () => teardownCall(true));
