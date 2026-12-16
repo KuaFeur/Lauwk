@@ -11,6 +11,11 @@ export PATH="/usr/lib/postgresql/19/bin:/usr/local/bin:$PATH"
 : "${REDIS_PORT:=6379}"
 : "${DATA_DIR:=/home/container/.lauwk}"
 : "${RUST_LOG:=lauwk=info,tower_http=info}"
+: "${TURN_ENABLED:=false}"
+: "${TURN_PORT:=3478}"
+: "${TURN_MIN_PORT:=49160}"
+: "${TURN_MAX_PORT:=49200}"
+: "${TURN_REALM:=lauwk.local}"
 
 PGDATA="${PGDATA:-${DATA_DIR}/postgres}"
 REDIS_DIR="${REDIS_DIR:-${DATA_DIR}/redis}"
@@ -113,9 +118,10 @@ PG_PID=$!
 shutdown() {
   local code="${1:-0}"
   trap - TERM INT
-  kill -TERM "${APP_PID:-}" "${REDIS_PID:-}" "$PG_PID" 2>/dev/null || true
+  kill -TERM "${APP_PID:-}" "${REDIS_PID:-}" "${TURN_PID:-}" "$PG_PID" 2>/dev/null || true
   wait "${APP_PID:-}" 2>/dev/null || true
   wait "${REDIS_PID:-}" 2>/dev/null || true
+  wait "${TURN_PID:-}" 2>/dev/null || true
   wait "$PG_PID" 2>/dev/null || true
   exit "$code"
 }
@@ -200,6 +206,34 @@ if ! redis-cli -h 127.0.0.1 -p "$REDIS_PORT" ping 2>/dev/null | grep -q PONG; th
   exit 1
 fi
 
+TURN_PID=""
+if [[ "$TURN_ENABLED" == "true" ]]; then
+  : "${TURN_SHARED_SECRET:?TURN_SHARED_SECRET is required when TURN_ENABLED=true}"
+  : "${TURN_URLS:?TURN_URLS is required when TURN_ENABLED=true}"
+  if [[ ${#TURN_SHARED_SECRET} -lt 32 ]]; then
+    echo "TURN_SHARED_SECRET must contain at least 32 characters." >&2
+    exit 1
+  fi
+  TURN_ARGS=(
+    --no-cli
+    --fingerprint
+    --use-auth-secret
+    "--static-auth-secret=$TURN_SHARED_SECRET"
+    "--realm=$TURN_REALM"
+    "--listening-port=$TURN_PORT"
+    "--min-port=$TURN_MIN_PORT"
+    "--max-port=$TURN_MAX_PORT"
+    --listening-ip=0.0.0.0
+    --relay-ip=0.0.0.0
+    --no-tls
+    --no-dtls
+    --log-file=stdout
+  )
+  if [[ -n "${TURN_EXTERNAL_IP:-}" ]]; then TURN_ARGS+=("--external-ip=$TURN_EXTERNAL_IP"); fi
+  turnserver "${TURN_ARGS[@]}" &
+  TURN_PID=$!
+fi
+
 export DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DB}"
 export REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/0"
 export PGHOST=127.0.0.1
@@ -215,7 +249,9 @@ unset POSTGRES_PASSWORD POSTGRES_SUPERUSER_PASSWORD ADMIN_PASSWORD PGPASSWORD
 APP_PID=$!
 
 set +e
-wait -n "$PG_PID" "$REDIS_PID" "$APP_PID"
+WAIT_PIDS=("$PG_PID" "$REDIS_PID" "$APP_PID")
+if [[ -n "$TURN_PID" ]]; then WAIT_PIDS+=("$TURN_PID"); fi
+wait -n "${WAIT_PIDS[@]}"
 STATUS=$?
 set -e
 shutdown "$STATUS"
