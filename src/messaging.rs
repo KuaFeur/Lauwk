@@ -402,10 +402,18 @@ fn require_origin(state: &MessagingState, headers: &HeaderMap) -> Result<(), Api
 }
 
 fn session_token(headers: &HeaderMap) -> Option<&str> {
-    headers.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|part| {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    let mut matching = raw.split(';').filter_map(|part| {
         let (name, value) = part.trim().split_once('=')?;
-        (name == "lauwk_session" && !value.is_empty() && value.len() <= 64).then_some(value)
-    })
+        matches!(name, "__Host-lauwk_session" | "lauwk_session_dev")
+            .then_some(value)
+    });
+    let value = matching.next()?;
+    // Accept only one Lauwk session cookie; never select an ambiguous account.
+    if matching.next().is_some() || value.is_empty() || value.len() > 64 {
+        return None;
+    }
+    Some(value)
 }
 
 async fn current_account(
