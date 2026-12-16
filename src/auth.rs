@@ -497,13 +497,14 @@ async fn update_profile(State(state): State<AuthState>, headers: HeaderMap, Json
     let username = normalize_username(&input.username)?;
     let changed = sqlx::query("UPDATE users SET username=$1 WHERE id=$2 AND disabled_at IS NULL")
         .bind(&username).bind(user_id).execute(&state.pool).await;
-    if let Err(sqlx::Error::Database(db)) = changed {
-        if db.code().as_deref() == Some("23505") {
-            return Err(ApiError::new(StatusCode::CONFLICT, "Ce pseudonyme est déjà utilisé."));
+    if let Err(error) = &changed {
+        if let sqlx::Error::Database(db) = error {
+            if db.code().as_deref() == Some("23505") {
+                return Err(ApiError::new(StatusCode::CONFLICT, "Ce pseudonyme est déjà utilisé."));
+            }
         }
         return Err(ApiError::internal());
     }
-    if changed.is_err() { return Err(ApiError::internal()); }
     get_profile(State(state), headers).await
 }
 
