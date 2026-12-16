@@ -50,7 +50,14 @@ struct RegisterRequest {
 struct LoginRequest {
     username: String,
     password: String,
-    otp: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginSecondFactorRequest {
+    challenge_id: Uuid,
+    password: String,
+    otp: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,6 +200,7 @@ pub fn router(state: AuthState) -> Router {
     Router::new()
         .route("/register", post(register))
         .route("/login", post(login))
+        .route("/login/verify", post(verify_login_second_factor))
         .route("/logout", post(logout))
         .route("/me", get(me))
         .route("/account", delete(delete_account))
@@ -360,16 +368,18 @@ async fn login(
         }
     };
 
-    let (totp_enabled, encrypted_secret): (bool, Option<Vec<u8>>) = sqlx::query_as(
-        "SELECT totp_enabled,totp_secret FROM users WHERE id=$1 AND disabled_at IS NULL"
+    let (totp_enabled, passkey_available): (bool, bool) = sqlx::query_as(
+        "SELECT u.totp_enabled, EXISTS(SELECT 1 FROM passkeys p WHERE p.user_id=u.id) FROM users u WHERE u.id=$1 AND u.disabled_at IS NULL"
     ).bind(user.id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     if totp_enabled {
-        let code = input.otp.as_deref().ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Code d’authentification requis."))?;
-        let encrypted = encrypted_secret.ok_or(ApiError::internal())?;
-        let secret = decrypt_totp_secret(&input.password, user.id, &encrypted)?;
-        if !verify_totp(&secret, code) {
-            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Code d’authentification incorrect."));
-        }
+        let challenge_id = Uuid::new_v4();
+        sqlx::query("INSERT INTO passkey_challenges(id,user_id,kind,state,expires_at) VALUES($1,$2,'login_totp','{}'::jsonb,NOW()+INTERVAL '5 minutes')")
+            .bind(challenge_id).bind(user.id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+        return Ok((StatusCode::ACCEPTED, Json(serde_json::json!({
+            "two_factor_required": true,
+            "challenge_id": challenge_id,
+            "passkey_available": passkey_available
+        }))).into_response());
     }
 
     let token = create_session_token();
@@ -385,6 +395,50 @@ async fn login(
     .await
     .map_err(|_| ApiError::internal())?;
 
+    let response = (StatusCode::OK, Json(UserResponse { user })).into_response();
+    Ok(with_session_cookie(response, &state, &token))
+}
+
+async fn verify_login_second_factor(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+    Json(input): Json<LoginSecondFactorRequest>,
+) -> Result<Response, ApiError> {
+    require_same_origin(&state, &headers)?;
+    if input.password.is_empty() || input.password.len() > PASSWORD_MAX_BYTES {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification invalide."));
+    }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let row = sqlx::query(
+        "SELECT u.id,u.username,u.password_hash,u.totp_secret,c.id AS challenge_id
+         FROM passkey_challenges c JOIN users u ON u.id=c.user_id
+         WHERE c.id=$1 AND c.kind='login_totp' AND c.expires_at>NOW()
+           AND u.disabled_at IS NULL AND u.totp_enabled=TRUE
+         FOR UPDATE OF c"
+    ).bind(input.challenge_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "La demande de connexion a expiré. Recommencez."))?;
+    let user_id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
+    let username: String = row.try_get("username").map_err(|_| ApiError::internal())?;
+    let password_hash: String = row.try_get("password_hash").map_err(|_| ApiError::internal())?;
+    let encrypted_secret: Vec<u8> = row.try_get("totp_secret").map_err(|_| ApiError::internal())?;
+    enforce_rate_limit(&state, "login", &username, 10).await?;
+    let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé.").with_retry_after(2))?;
+    let password = input.password.clone();
+    let valid = tokio::task::spawn_blocking(move || { let _permit = permit; verify_password(&password, &password_hash) })
+        .await.map_err(|_| ApiError::internal())?;
+    if !valid { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Pseudonyme ou mot de passe incorrect.")); }
+    let secret = decrypt_totp_secret(&input.password, user_id, &encrypted_secret)?;
+    if !verify_totp(&secret, &input.otp) {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Code d’authentification incorrect."));
+    }
+    sqlx::query("DELETE FROM passkey_challenges WHERE id=$1").bind(input.challenge_id)
+        .execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    let token = create_session_token();
+    let token_hash = hash_session_token(&token);
+    sqlx::query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '30 days')")
+        .bind(Uuid::new_v4()).bind(user_id).bind(token_hash).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let user = PublicUser { id: user_id, username };
     let response = (StatusCode::OK, Json(UserResponse { user })).into_response();
     Ok(with_session_cookie(response, &state, &token))
 }
