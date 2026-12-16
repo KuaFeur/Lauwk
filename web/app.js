@@ -431,11 +431,65 @@
         item.append(deleted);
       } else {
         let attachmentMetadata = null;
+        let groupInvitation = null;
         try {
           const parsed = JSON.parse(message.localText || "");
           if (parsed.type === "attachment") attachmentMetadata = parsed;
+          if (parsed.type === "lauwk_group_invitation") groupInvitation = parsed;
         } catch {}
-        if (attachmentMetadata && message.attachment_ids?.includes(attachmentMetadata.attachment_id)) {
+        if (groupInvitation && !message.sender_user_id === currentUser.id) {
+          // Defensive no-op: sender ownership is checked again by the API on acceptance.
+        }
+        if (groupInvitation) {
+          const card = document.createElement("section");
+          card.className = "group-invitation-card";
+          const heading = document.createElement("strong");
+          heading.textContent = groupInvitation.inviter + " vous invite à rejoindre un groupe";
+          const name = document.createElement("p");
+          name.textContent = groupInvitation.group_name || "Groupe privé";
+          const accept = document.createElement("button");
+          accept.type = "button";
+          accept.className = "primary-button";
+          accept.textContent = "Rejoindre le groupe";
+          accept.addEventListener("click", async () => {
+            accept.disabled = true;
+            try {
+              const joined = await request("/api/group-invitations/" + encodeURIComponent(groupInvitation.invitation_id) + "/accept", {
+                method: "POST", body: JSON.stringify({}),
+              });
+              await loadConversations();
+              const target = conversations.find(item => item.id === joined.conversation_id);
+              if (target) {
+                target.name = groupInvitation.group_name;
+                openConversation(target);
+              }
+              accept.textContent = "Invitation acceptée";
+            } catch (error) {
+              accept.disabled = false;
+              accept.textContent = error.message;
+            }
+          });
+          const decline = document.createElement("button");
+          decline.type = "button";
+          decline.className = "outline-button";
+          decline.textContent = "Refuser";
+          decline.addEventListener("click", async () => {
+            decline.disabled = true;
+            try {
+              await request("/api/group-invitations/" + encodeURIComponent(groupInvitation.invitation_id) + "/decline", {
+                method: "POST", body: JSON.stringify({}),
+              });
+              accept.disabled = true;
+              accept.textContent = "Invitation refusée";
+              decline.remove();
+            } catch (error) {
+              decline.disabled = false;
+              decline.textContent = error.message;
+            }
+          });
+          card.append(heading, name, accept, decline);
+          item.append(card);
+        } else if (attachmentMetadata && message.attachment_ids?.includes(attachmentMetadata.attachment_id)) {
           const card = document.createElement("div");
           card.className = "attachment-card";
           const fileIcon = document.createElement("span");
@@ -945,16 +999,48 @@
     try {
       const groupName = selectedMembers.length > 1 ? $("#group-name").value.trim() : "";
       if (selectedMembers.length > 1 && (!groupName || groupName.length > 48)) throw new Error("Saisissez un nom de groupe (1 à 48 caractères).");
-      const conversation = selectedMembers.length === 1
-        ? await request("/api/conversations/direct", {
-            method: "POST",
-            body: JSON.stringify({ username: selectedMembers[0] }),
-          })
-        : await request("/api/conversations/group", {
-            method: "POST",
-            body: JSON.stringify({ members: selectedMembers, device_id: cryptoClient.deviceId }),
+      let conversation;
+      if (selectedMembers.length === 1) {
+        conversation = await request("/api/conversations/direct", {
+          method: "POST",
+          body: JSON.stringify({ username: selectedMembers[0] }),
+        });
+      } else {
+        conversation = await request("/api/conversations/group", {
+          method: "POST",
+          body: JSON.stringify({ members: selectedMembers, device_id: cryptoClient.deviceId }),
+        });
+        conversation.name = groupName;
+        // A group invite is delivered as an encrypted card in a private DM.
+        // The recipient is not added to the group until they explicitly accept.
+        for (const username of selectedMembers) {
+          error.textContent = "Préparation de l’invitation privée pour " + username + "…";
+          const invitation = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/invites", {
+            method: "POST", body: JSON.stringify({ username }),
           });
-      if (selectedMembers.length > 1) conversation.name = groupName;
+          const direct = await request("/api/conversations/direct", {
+            method: "POST", body: JSON.stringify({ username }),
+          });
+          if (!cryptoClient.hasGroup(direct.id)) {
+            await bootstrapConversationGroup(direct);
+          } else {
+            await invitePendingDevices(direct);
+          }
+          const messageId = crypto.randomUUID();
+          const invitationCard = {
+            type: "lauwk_group_invitation",
+            invitation_id: invitation.id,
+            group_id: conversation.id,
+            group_name: groupName,
+            inviter: currentUser.username,
+          };
+          const encrypted = await cryptoClient.encryptMessage(
+            direct.id, new TextEncoder().encode(JSON.stringify(invitationCard)), messageId
+          );
+          const sent = await sendProtocolEnvelope(direct.id, "application", encrypted, null, messageId);
+          await cryptoClient.saveLocalMessage(sent.id, JSON.stringify(invitationCard));
+        }
+      }
       const existing = conversations.findIndex(item => item.id === conversation.id);
       if (existing >= 0) conversations[existing] = conversation;
       else conversations.unshift(conversation);
