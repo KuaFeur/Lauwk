@@ -777,6 +777,7 @@
     if (!message.attachment_ids?.includes(metadata.attachment_id)) {
       throw new Error("Cette pièce jointe n’est pas liée à ce message.");
     }
+    if (!Number.isInteger(metadata.plaintext_size) || metadata.plaintext_size < 1 || metadata.plaintext_size > 500_000_000 || !Number.isInteger(metadata.chunk_count) || metadata.chunk_count < 1 || metadata.chunk_count > 125) throw new Error("Métadonnées de fichier invalides.");
     const keyBytes = cryptoClient.decodeBundle(metadata.key);
     const noncePrefix = cryptoClient.decodeBundle(metadata.nonce_prefix);
     if (keyBytes.length !== 32 || noncePrefix.length !== 8) throw new Error("Clé de fichier invalide.");
@@ -809,7 +810,7 @@
     document.body.append(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
     $("#crypto-status").hidden = true;
   }
 
