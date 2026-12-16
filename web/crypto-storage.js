@@ -131,6 +131,22 @@ export async function getOrCreateDevicePassphrase(accountId, deviceId) {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
 }
 
+export async function setDevicePassphrase(accountId, deviceId, passphrase) {
+  const bytes = new TextEncoder().encode(passphrase);
+  if (bytes.byteLength < 16 || bytes.byteLength > 256) throw new TypeError("Invalid local device secret.");
+  const key = storageKey(accountId, deviceId) + ":device-passphrase";
+  const database = await openDatabase();
+  const wrappingKey = await crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
+  );
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, bytes);
+  const transaction = createTransaction(database, VAULT_STORE, "readwrite");
+  const done = transactionResult(transaction);
+  transaction.objectStore(VAULT_STORE).put({ version: 1, wrappingKey, iv, ciphertext }, key);
+  await done;
+}
+
 /**
  * Load an encrypted OpenMLS state snapshot for one account/device pair.
  * Returns null when this browser has no local state for that device.
