@@ -857,11 +857,13 @@ async fn release_device_joins(
 }
 
 async fn list_messages(State(state): State<MessagingState>, Path(conversation_id): Path<Uuid>, Query(query): Query<MessageQuery>, headers: HeaderMap) -> Result<Json<Vec<MessageItem>>, ApiError> {
-    let user_id = current_user(&state,&headers).await?;
+    let (user_id, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Appareil non enregistré."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
     require_member(&state,user_id,conversation_id).await?;
     let rows = sqlx::query(
-        "SELECT m.id,m.sender_user_id,m.sender_device_id,m.protocol_version,m.envelope,m.reply_to_message_id,         m.created_at::text AS created_at,m.edited_at::text AS edited_at,m.deleted_at IS NOT NULL AS deleted,         COALESCE(array_agg(ma.attachment_id) FILTER (WHERE ma.attachment_id IS NOT NULL),ARRAY[]::uuid[]) AS attachment_ids          FROM encrypted_messages m LEFT JOIN message_attachments ma ON ma.message_id=m.id          WHERE m.conversation_id=$1 AND ($2::uuid IS NULL OR (m.created_at,m.id)<(SELECT bm.created_at,bm.id FROM encrypted_messages bm WHERE bm.id=$2 AND bm.conversation_id=$1))          GROUP BY m.id ORDER BY m.created_at DESC,m.id DESC LIMIT $3"
-    ).bind(conversation_id).bind(query.before).bind(MESSAGE_PAGE_SIZE).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+        "SELECT m.id,m.sender_user_id,m.sender_device_id,m.protocol_version,m.envelope,m.reply_to_message_id,m.recipient_device_id,         m.created_at::text AS created_at,m.edited_at::text AS edited_at,m.deleted_at IS NOT NULL AS deleted,         COALESCE(array_agg(ma.attachment_id) FILTER (WHERE ma.attachment_id IS NOT NULL),ARRAY[]::uuid[]) AS attachment_ids          FROM encrypted_messages m LEFT JOIN message_attachments ma ON ma.message_id=m.id          WHERE m.conversation_id=$1 AND (m.recipient_device_id=$3 OR ($2::uuid IS NULL OR (m.created_at,m.id)<(SELECT bm.created_at,bm.id FROM encrypted_messages bm WHERE bm.id=$2 AND bm.conversation_id=$1)))          GROUP BY m.id ORDER BY m.created_at DESC,m.id DESC LIMIT $3"
+    ).bind(conversation_id).bind(query.before).bind(device_id).bind(MESSAGE_PAGE_SIZE).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
     let mut messages=Vec::with_capacity(rows.len());
     for row in rows {
         let deleted:bool=row.try_get("deleted").map_err(|_|ApiError::internal())?;
@@ -873,6 +875,7 @@ async fn list_messages(State(state): State<MessagingState>, Path(conversation_id
             protocol_version:row.try_get("protocol_version").map_err(|_|ApiError::internal())?,
             envelope:if deleted { String::new() } else { URL_SAFE_NO_PAD.encode(envelope) },
             reply_to_message_id:row.try_get("reply_to_message_id").map_err(|_|ApiError::internal())?,
+            recipient_device_id:row.try_get("recipient_device_id").map_err(|_|ApiError::internal())?,
             attachment_ids:row.try_get("attachment_ids").map_err(|_|ApiError::internal())?,
             created_at:row.try_get("created_at").map_err(|_|ApiError::internal())?,
             edited_at:row.try_get("edited_at").map_err(|_|ApiError::internal())?,
