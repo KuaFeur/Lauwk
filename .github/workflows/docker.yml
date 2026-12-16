@@ -230,8 +230,10 @@ jobs:
           direct_again="$(curl --fail --silent --show-error --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$(jq -cn --arg username "$user2" '{username:$username}')")"
           test "$(jq -r '.id' <<< "$direct_again")" != "$conversation"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE "http://127.0.0.1:6410/api/devices/$device_id" --header "Origin: $origin" --header "$auth1")"
+          echo "device revocation HTTP status: $status"
           test "$status" = "204"
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth1")"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/revoked-session.json" --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth1")"
+          echo "revoked session HTTP status: $status; response: $(cat "$RUNNER_TEMP/revoked-session.json")"
           test "$status" = "401"
       - name: Remove smoke-test container
         if: always()
