@@ -474,7 +474,7 @@ async fn delete_account(
         }
     }
 
-    let tombstone = format!("deleted_{}", &user_id.simple().to_string()[..16]);
+    let tombstone = format!("deleted_{}", user_id.simple());
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let changed = sqlx::query(
         "UPDATE users SET username=$1, password_hash=$2, disabled_at=NOW(),avatar_mime=NULL,avatar_data=NULL,totp_secret=NULL,totp_pending_secret=NULL,totp_enabled=FALSE \
