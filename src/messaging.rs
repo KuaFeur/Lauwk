@@ -244,6 +244,9 @@ struct CallHistoryItem { id: Uuid, conversation_id: Uuid, peer_username: String,
 struct CallSignalItem { id: i64, sender_user_id: Uuid, kind: String, payload: serde_json::Value, created_at: String }
 
 #[derive(Serialize)]
+struct CallSignalBatch { status: String, signals: Vec<CallSignalItem> }
+
+#[derive(Serialize)]
 struct ConversationItem {
     id: Uuid,
     kind: String,
@@ -919,11 +922,12 @@ async fn send_call_signal(State(state): State<MessagingState>, Path(call_id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list_call_signals(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, Query(query): Query<CallSignalQuery>, headers: HeaderMap) -> Result<Json<Vec<CallSignalItem>>, ApiError> {
+async fn list_call_signals(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, Query(query): Query<CallSignalQuery>, headers: HeaderMap) -> Result<Json<CallSignalBatch>, ApiError> {
     let user_id = current_account(&state, &headers).await?.0;
     let participant: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM calls WHERE id=$1 AND (caller_user_id=$2 OR callee_user_id=$2))")
         .bind(call_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if !participant { return Err(ApiError::new(StatusCode::NOT_FOUND, "Appel introuvable.")); }
+    let status: String = sqlx::query_scalar("SELECT status FROM calls WHERE id=$1").bind(call_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     let after = query.after.unwrap_or(0);
     let rows = sqlx::query("SELECT id,sender_user_id,kind,payload,created_at::text AS created_at FROM call_signals WHERE call_id=$1 AND target_user_id=$2 AND id>$3 ORDER BY id ASC LIMIT 100")
         .bind(call_id).bind(user_id).bind(after).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
@@ -934,7 +938,7 @@ async fn list_call_signals(State(state): State<MessagingState>, Path(call_id): P
         payload:r.try_get("payload").map_err(|_|ApiError::internal())?,
         created_at:r.try_get("created_at").map_err(|_|ApiError::internal())?,
     })).collect::<Result<Vec<_>,ApiError>>()?;
-    Ok(Json(items))
+    Ok(Json(CallSignalBatch { status, signals: items }))
 }
 
 async fn answer_call(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
