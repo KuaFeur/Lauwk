@@ -351,6 +351,7 @@ pub fn router(state: MessagingState) -> Router {
         .route("/attachments/uploads/{id}", get(upload_status).post(finish_upload))
         .route("/attachments/uploads/{id}/chunks/{index}", put(upload_chunk))
         .route("/attachments/{id}/chunks/{index}", get(download_chunk))
+        .route("/attachments/{id}", delete(delete_attachment))
         .layer(axum::extract::DefaultBodyLimit::max(CHUNK_SIZE + 1024))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CACHE_CONTROL,
@@ -1205,6 +1206,18 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
     sqlx::query("UPDATE attachments SET expected_sha256=$1,state='ready',completed_at=NOW(),expires_at=NULL WHERE id=$2 AND sender_user_id=$3")
         .bind(&actual).bind(id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     Ok(Json(UploadCompleted{attachment_id:id,size_bytes:size,sha256:hex(&actual)}))
+}
+
+async fn delete_attachment(State(state):State<MessagingState>,Path(id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
+    require_origin(&state,&headers)?;
+    let user_id=current_user(&state,&headers).await?;
+    let result=sqlx::query("DELETE FROM attachments a WHERE a.id=$1 AND a.sender_user_id=$2 AND NOT EXISTS(SELECT 1 FROM message_attachments ma WHERE ma.attachment_id=a.id)")
+        .bind(id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if result.rows_affected()==0 {
+        return Err(ApiError::new(StatusCode::CONFLICT,"Cette pièce jointe est déjà liée à un message ou n’existe pas."));
+    }
+    let _=fs::remove_dir_all(state.attachment_dir(id)).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn download_chunk(State(state):State<MessagingState>,Path((id,index)):Path<(Uuid,i32)>,headers:HeaderMap)->Result<Response,ApiError>{
