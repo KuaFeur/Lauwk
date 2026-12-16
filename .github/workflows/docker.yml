@@ -111,6 +111,46 @@ jobs:
           login_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login.headers")"
           test -n "$login_token"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_token" | jq -e --arg username "$username" '.user.username == $username'
+          setup_payload="$(jq -cn --arg password "$password" '{password:$password}')"
+          curl --fail --silent --show-error --request POST http://127.0.0.1:6410/api/auth/2fa/totp/setup --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$login_token" --header 'Content-Type: application/json' --data "$setup_payload" > "$RUNNER_TEMP/totp-setup.json"
+          totp_secret="$(jq -r '.secret' "$RUNNER_TEMP/totp-setup.json")"
+          totp_code="$(python3 - "$totp_secret" <<'PY'
+          import base64, hashlib, hmac, struct, sys, time
+          value = sys.argv[1]
+          secret = base64.b32decode(value + "=" * ((8 - len(value) % 8) % 8))
+          counter = int(time.time()) // 30
+          digest = hmac.new(secret, struct.pack(">Q", counter), hashlib.sha1).digest()
+          offset = digest[-1] & 15
+          number = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7fffffff) % 1_000_000
+          print(f"{number:06d}")
+          PY
+          )"
+          enable_payload="$(jq -cn --arg password "$password" --arg code "$totp_code" '{password:$password,code:$code}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/2fa/totp/enable --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$login_token" --header 'Content-Type: application/json' --data "$enable_payload")"
+          test "$status" = "204"
+          curl --silent --show-error --output /dev/null --request POST http://127.0.0.1:6410/api/auth/logout --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$login_token"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/login-2fa.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/login --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$login_payload")"
+          test "$status" = "202"
+          challenge_id="$(jq -r '.challenge_id' "$RUNNER_TEMP/login-2fa.json")"
+          test "$(jq -r '.two_factor_required' "$RUNNER_TEMP/login-2fa.json")" = "true"
+          test "$(jq -r '.passkey_available' "$RUNNER_TEMP/login-2fa.json")" = "false"
+          totp_code="$(python3 - "$totp_secret" <<'PY'
+          import base64, hashlib, hmac, struct, sys, time
+          value = sys.argv[1]
+          secret = base64.b32decode(value + "=" * ((8 - len(value) % 8) % 8))
+          counter = int(time.time()) // 30
+          digest = hmac.new(secret, struct.pack(">Q", counter), hashlib.sha1).digest()
+          offset = digest[-1] & 15
+          number = (struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7fffffff) % 1_000_000
+          print(f"{number:06d}")
+          PY
+          )"
+          verify_payload="$(jq -cn --arg challenge_id "$challenge_id" --arg password "$password" --arg otp "$totp_code" '{challenge_id:$challenge_id,password:$password,otp:$otp}')"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/login-2fa-verify.json" --dump-header "$RUNNER_TEMP/login-2fa-verify.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/login/verify --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$verify_payload")"
+          test "$status" = "200"
+          login_2fa_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login-2fa-verify.headers")"
+          test -n "$login_2fa_token"
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_2fa_token" | jq -e --arg username "$username" '.user.username == $username'
       - name: Verify private conversations, message operations and encrypted attachments
         run: |
           set -Eeuo pipefail
