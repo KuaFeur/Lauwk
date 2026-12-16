@@ -1621,7 +1621,7 @@
     const username = $("#login-username").value.trim();
     if (!username) throw new Error("Saisissez d’abord votre pseudonyme.");
     const started = await request("/api/auth/passkeys/auth/start", {
-      method: "POST", body: JSON.stringify({ username })
+      method: "POST", body: JSON.stringify({ username, ...(pendingLogin ? { login_challenge_id: pendingLogin.challengeId } : {}) })
     });
     const options = started.options.publicKey;
     options.challenge = b64urlToBuffer(options.challenge);
