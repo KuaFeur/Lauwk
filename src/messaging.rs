@@ -859,6 +859,9 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
     require_device(&state, user_id, device_id, &headers).await?;
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
+    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id<>$2 AND cm.left_at IS NULL JOIN user_blocks b ON (b.blocker_user_id=$2 AND b.blocked_user_id=cm.user_id) OR (b.blocked_user_id=$2 AND b.blocker_user_id=cm.user_id) WHERE m.id=$1)")
+        .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Une relation de blocage empêche cette modification.")); }
     let result=sqlx::query("UPDATE encrypted_messages m SET envelope=$1,protocol_version=$2,sender_device_id=$5,edited_at=NOW() WHERE m.id=$3 AND m.sender_user_id=$4 AND m.deleted_at IS NULL AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$4 AND cm.left_at IS NULL)")
         .bind(envelope).bind(input.protocol_version).bind(message_id).bind(user_id).bind(device_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou modification non autorisée."));}
