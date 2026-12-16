@@ -93,3 +93,18 @@ body{min-height:100svh}button,input{font:inherit}button{color:inherit;cursor:poi
 .attachment-card strong{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
 .attachment-card span:not(.material-symbols-rounded){color:var(--muted);font-size:9px}
 .attachment-card button{border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--surface);color:var(--text);font-size:10px;cursor:pointer}
+
+
+.group-invitation-card {
+  display: grid;
+  gap: 0.65rem;
+  min-width: min(100%, 17rem);
+  padding: 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+  background: var(--surface-raised);
+}
+.group-invitation-card strong { font-weight: 650; }
+.group-invitation-card p { margin: 0; color: var(--text-secondary); }
+.group-invitation-card .primary-button,
+.group-invitation-card .outline-button { width: 100%; justify-content: center; }
