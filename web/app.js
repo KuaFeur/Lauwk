@@ -121,6 +121,7 @@
   }
 
   async function showAccount(user) {
+    pendingLogin = null;
     currentUser = user;
     authView.hidden = true;
     appView.hidden = false;
