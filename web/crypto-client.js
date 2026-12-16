@@ -7,6 +7,37 @@ import {
 
 let wasmReady;
 
+const ENVELOPE_MAGIC = new Uint8Array([0x4c, 0x57, 0x4b, 0x31]);
+const ENVELOPE_TYPES = Object.freeze({ application: 1, commit: 2, welcome: 3, metadata: 4 });
+
+function wrapEnvelope(kind, payload) {
+  const type = ENVELOPE_TYPES[kind];
+  if (!type) throw new TypeError("Unknown MLS envelope type.");
+  const bytes = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
+  const output = new Uint8Array(ENVELOPE_MAGIC.length + 1 + bytes.length);
+  output.set(ENVELOPE_MAGIC, 0);
+  output[4] = type;
+  output.set(bytes, 5);
+  return output;
+}
+
+function unwrapEnvelope(encoded) {
+  const bytes = typeof encoded === "string" ? decodeBase64Url(encoded) : new Uint8Array(encoded);
+  if (bytes.length < 6 || !ENVELOPE_MAGIC.every((byte, index) => bytes[index] === byte)) {
+    throw new Error("Format d’enveloppe Lauwk inconnu.");
+  }
+  const kind = Object.keys(ENVELOPE_TYPES).find(key => ENVELOPE_TYPES[key] === bytes[4]);
+  if (!kind) throw new Error("Type d’enveloppe Lauwk inconnu.");
+  return { kind, payload: bytes.slice(5) };
+}
+
+function decodeBase64Url(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+
 function uuidBytes(value) {
   const hex = String(value).replaceAll("-", "");
   if (!/^[0-9a-f]{32}$/i.test(hex)) throw new TypeError("Invalid UUID.");
@@ -158,5 +189,7 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       });
     },
     encodeEnvelope: base64UrlEncode,
+    wrapEnvelope,
+    unwrapEnvelope,
   };
 }
