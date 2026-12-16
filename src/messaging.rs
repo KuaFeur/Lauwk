@@ -279,7 +279,6 @@ struct MemberItem {
 }
 
 #[derive(Serialize)]
-#[derive(Serialize)]
 struct PendingDeviceJoin {
     device_id: Uuid,
     user_id: Uuid,
@@ -288,6 +287,7 @@ struct PendingDeviceJoin {
     bundle: String,
 }
 
+#[derive(Serialize)]
 struct MessageItem {
     id: Uuid,
     sender_user_id: Uuid,
