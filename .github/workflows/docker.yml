@@ -98,21 +98,21 @@ jobs:
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/register.json" --dump-header "$RUNNER_TEMP/register.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/register --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$register_payload")"
           test "$status" = "201"
           jq -e --arg username "$username" '.user.username == $username' "$RUNNER_TEMP/register.json"
-          token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/register.headers")"
+          token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: (__Host-lauwk_session|lauwk_session_dev|lauwk_session)=/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/register.headers")"
           test -n "$token"
-          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$token" | jq -e --arg username "$username" '.user.username == $username'
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/logout --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$token")"
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: $token" | jq -e --arg username "$username" '.user.username == $username'
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/logout --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: $token")"
           test "$status" = "204"
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$token")"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/auth/me --header "Cookie: $token")"
           test "$status" = "401"
           login_payload="$(jq -cn --arg username "$username" --arg password "$password" '{username:$username,password:$password}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/login.json" --dump-header "$RUNNER_TEMP/login.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/login --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$login_payload")"
           test "$status" = "200"
-          login_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login.headers")"
+          login_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: (__Host-lauwk_session|lauwk_session_dev|lauwk_session)=/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login.headers")"
           test -n "$login_token"
-          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_token" | jq -e --arg username "$username" '.user.username == $username'
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: $login_token" | jq -e --arg username "$username" '.user.username == $username'
           setup_payload="$(jq -cn --arg password "$password" '{password:$password}')"
-          curl --fail --silent --show-error --request POST http://127.0.0.1:6410/api/auth/2fa/totp/setup --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$login_token" --header 'Content-Type: application/json' --data "$setup_payload" > "$RUNNER_TEMP/totp-setup.json"
+          curl --fail --silent --show-error --request POST http://127.0.0.1:6410/api/auth/2fa/totp/setup --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: $login_token" --header 'Content-Type: application/json' --data "$setup_payload" > "$RUNNER_TEMP/totp-setup.json"
           totp_secret="$(jq -r '.secret' "$RUNNER_TEMP/totp-setup.json")"
           totp_code="$(python3 - "$totp_secret" <<'PY'
           import base64, hashlib, hmac, struct, sys, time
@@ -126,9 +126,9 @@ jobs:
           PY
           )"
           enable_payload="$(jq -cn --arg password "$password" --arg code "$totp_code" '{password:$password,code:$code}')"
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/2fa/totp/enable --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$login_token" --header 'Content-Type: application/json' --data "$enable_payload")"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/2fa/totp/enable --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: $login_token" --header 'Content-Type: application/json' --data "$enable_payload")"
           test "$status" = "204"
-          curl --silent --show-error --output /dev/null --request POST http://127.0.0.1:6410/api/auth/logout --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: lauwk_session=$login_token"
+          curl --silent --show-error --output /dev/null --request POST http://127.0.0.1:6410/api/auth/logout --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: $login_token"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/login-2fa.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/login --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$login_payload")"
           test "$status" = "202"
           challenge_id="$(jq -r '.challenge_id' "$RUNNER_TEMP/login-2fa.json")"
@@ -148,9 +148,9 @@ jobs:
           verify_payload="$(jq -cn --arg challenge_id "$challenge_id" --arg password "$password" --arg otp "$totp_code" '{challenge_id:$challenge_id,password:$password,otp:$otp}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/login-2fa-verify.json" --dump-header "$RUNNER_TEMP/login-2fa-verify.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/login/verify --header 'Origin: https://lauwk.voxy-bot.xyz' --header 'Content-Type: application/json' --data "$verify_payload")"
           test "$status" = "200"
-          login_2fa_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login-2fa-verify.headers")"
+          login_2fa_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: (__Host-lauwk_session|lauwk_session_dev|lauwk_session)=/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login-2fa-verify.headers")"
           test -n "$login_2fa_token"
-          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_2fa_token" | jq -e --arg username "$username" '.user.username == $username'
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: $login_2fa_token" | jq -e --arg username "$username" '.user.username == $username'
       - name: Verify private conversations, message operations and encrypted attachments
         run: |
           set -Eeuo pipefail
@@ -164,15 +164,15 @@ jobs:
             local status
             status="$(curl --silent --show-error --output "$RUNNER_TEMP/$prefix-register.json" --dump-header "$RUNNER_TEMP/$prefix-register.headers" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/auth/register --header "Origin: $origin" --header 'Content-Type: application/json' --data "$payload")"
             test "$status" = "201"
-            awk 'BEGIN { IGNORECASE=1 } /^set-cookie: lauwk_session=/ { sub(/^[^=]*=/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/$prefix-register.headers"
+            awk 'BEGIN { IGNORECASE=1 } /^set-cookie: (__Host-lauwk_session|lauwk_session_dev|lauwk_session)=/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/$prefix-register.headers"
           }
           user1="ci_msg_${GITHUB_RUN_ID}"
           user2="ci_peer_${GITHUB_RUN_ID}"
           token1="$(register_account "$user1" first)"
           token2="$(register_account "$user2" second)"
           test -n "$token1" && test -n "$token2"
-          auth1="Cookie: lauwk_session=$token1"
-          auth2="Cookie: lauwk_session=$token2"
+          auth1="Cookie: $token1"
+          auth2="Cookie: $token2"
           device_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
           bundle="$(printf 'public-device-bundle-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
           payload="$(jq -cn --arg id "$device_id" --arg bundle "$bundle" '{id:$id,label:"CI device",protocol_version:1,bundle:$bundle}')"
