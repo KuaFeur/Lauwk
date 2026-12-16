@@ -228,10 +228,10 @@ jobs:
           token3="$(register_account "$user2" recreated)"
           test -n "$token3"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth1" | jq -e --arg group "$group_id" 'any(.[]; .id == $group and .kind == "group" and (.members | length == 1))'
-          direct_again="$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$(jq -cn --arg username "$user2" '{username:$username}')")"
-          echo "direct recreation response: $direct_again"
-          direct_status="${direct_again##*HTTP_STATUS:}"
-          direct_body="${direct_again%
+          direct_status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct-again.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$(jq -cn --arg username "$user2" '{username:$username}')")"
+          echo "direct recreation HTTP status: $direct_status; response: $(cat "$RUNNER_TEMP/direct-again.json")"
+          test "$direct_status" = "201" || test "$direct_status" = "200"
+          test "$(jq -r '.id' "$RUNNER_TEMP/direct-again.json")" != "$conversation"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE "http://127.0.0.1:6410/api/devices/$device_id" --header "Origin: $origin" --header "$auth1")"
           test "$status" = "204"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth1")"
