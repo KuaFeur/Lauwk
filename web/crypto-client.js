@@ -129,15 +129,15 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
     },
     async encryptMessage(conversationId, plaintext, messageId) {
       const encrypted = state.encrypt_message(uuidBytes(conversationId), new Uint8Array(plaintext));
-      await persist();
       await (await vaultPromise).save(messageId, new TextDecoder().decode(plaintext));
+      await persist();
       return new Uint8Array(encrypted);
     },
     async processMessage(conversationId, envelope, messageId) {
       const plaintext = await state.process_message(uuidBytes(conversationId), new Uint8Array(envelope));
-      await persist();
       const bytes = new Uint8Array(plaintext);
       if (bytes.length && messageId) await (await vaultPromise).save(messageId, new TextDecoder().decode(bytes));
+      await persist();
       return bytes;
     },
     async saveLocalMessage(messageId, plaintext) {
