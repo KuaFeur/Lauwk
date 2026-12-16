@@ -638,7 +638,6 @@
     const updated = window.prompt("Modifier le message", message.localText || "");
     if (updated == null || updated.trim() === "" || updated === message.localText) return;
     try {
-      const previousText = message.localText || "";
       const encrypted = await cryptoClient.encryptMessage(
         selectedConversation.id,
         new TextEncoder().encode(updated),
