@@ -60,7 +60,7 @@ async function registerDevice(request, state, accountId, deviceId, identity) {
   const keyPackage = state.create_key_package(identity);
   const signaturePublicKey = state.signature_public_key();
   const snapshot = state.export_snapshot();
-  await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity, processed);
+  await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity, {});
   await request("/api/devices", {
     method: "POST",
     body: JSON.stringify({
@@ -129,7 +129,7 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
   const processed = structuredClone(processedMessages || {});
   async function persist() {
     const snapshot = state.export_snapshot();
-    await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity);
+    await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity, processed);
   }
 
   return {
