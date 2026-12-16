@@ -333,6 +333,7 @@ pub fn router(state: MessagingState) -> Router {
         .route("/conversations/{id}/messages", get(list_messages).post(send_message))
         .route("/messages/{id}", patch(edit_message).delete(delete_message))
         .route("/messages/{id}/reactions", get(list_reactions).post(add_reaction))
+        .route("/conversations/{id}/reactions", get(list_conversation_reactions))
         .route("/reactions/{id}", delete(remove_reaction))
         .route("/calls", post(create_call))
         .route("/calls/incoming", get(list_incoming_calls))
@@ -876,10 +877,27 @@ async fn delete_message(State(state):State<MessagingState>,Path(message_id):Path
 
 async fn list_reactions(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap)->Result<Json<Vec<ReactionItem>>,ApiError>{
     let user_id=current_user(&state,&headers).await?;
-    let rows=sqlx::query("SELECT r.id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL WHERE r.message_id=$1 AND m.deleted_at IS NULL ORDER BY r.created_at")
+    let rows=sqlx::query("SELECT r.id,r.message_id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL WHERE r.message_id=$1 AND m.deleted_at IS NULL ORDER BY r.created_at")
         .bind(message_id).bind(user_id).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
     let items=rows.into_iter().map(|r|Ok(ReactionItem{
         id:r.try_get("id").map_err(|_|ApiError::internal())?,
+        message_id:r.try_get("message_id").map_err(|_|ApiError::internal())?,
+        actor_user_id:r.try_get("actor_user_id").map_err(|_|ApiError::internal())?,
+        actor_device_id:r.try_get("actor_device_id").map_err(|_|ApiError::internal())?,
+        envelope:URL_SAFE_NO_PAD.encode(r.try_get::<Vec<u8>,_>("envelope").map_err(|_|ApiError::internal())?),
+        created_at:r.try_get("created_at").map_err(|_|ApiError::internal())?,
+    })).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn list_conversation_reactions(State(state):State<MessagingState>,Path(conversation_id):Path<Uuid>,headers:HeaderMap)->Result<Json<Vec<ReactionItem>>,ApiError>{
+    let user_id=current_user(&state,&headers).await?;
+    require_member(&state,user_id,conversation_id).await?;
+    let rows=sqlx::query("SELECT r.id,r.message_id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id WHERE m.conversation_id=$1 AND m.deleted_at IS NULL ORDER BY r.created_at ASC")
+        .bind(conversation_id).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+    let items=rows.into_iter().map(|r|Ok(ReactionItem{
+        id:r.try_get("id").map_err(|_|ApiError::internal())?,
+        message_id:r.try_get("message_id").map_err(|_|ApiError::internal())?,
         actor_user_id:r.try_get("actor_user_id").map_err(|_|ApiError::internal())?,
         actor_device_id:r.try_get("actor_device_id").map_err(|_|ApiError::internal())?,
         envelope:URL_SAFE_NO_PAD.encode(r.try_get::<Vec<u8>,_>("envelope").map_err(|_|ApiError::internal())?),
@@ -900,7 +918,7 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
         .bind(input.id).bind(message_id).bind(user_id).bind(input.device_id).bind(envelope.clone()).execute(&state.pool).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Réaction déjà envoyée.")}else{ApiError::internal()})?;
     let created_at:String=sqlx::query_scalar("SELECT created_at::text FROM message_reactions WHERE id=$1")
         .bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
-    Ok((StatusCode::CREATED,Json(ReactionItem{id:input.id,actor_user_id:user_id,actor_device_id:input.device_id,envelope:URL_SAFE_NO_PAD.encode(envelope),created_at})))
+    Ok((StatusCode::CREATED,Json(ReactionItem{id:input.id,message_id,actor_user_id:user_id,actor_device_id:input.device_id,envelope:URL_SAFE_NO_PAD.encode(envelope),created_at})))
 }
 
 async fn remove_reaction(State(state):State<MessagingState>,Path(reaction_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
