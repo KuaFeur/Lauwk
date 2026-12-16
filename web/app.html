@@ -26,14 +26,22 @@
       </div>
       <div id="auth-status" class="notice" role="status" aria-live="polite" hidden></div>
       <form id="login-panel" class="auth-form">
-        <label for="login-username">Pseudonyme</label>
-        <input id="login-username" name="username" autocomplete="username" minlength="3" maxlength="24" required placeholder="Votre pseudonyme">
-        <label for="login-password">Mot de passe</label>
-        <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required placeholder="Votre mot de passe">
-        <label for="login-otp">Code OTP (si activé)</label>
-        <input id="login-otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000">
-        <button class="primary-button" type="submit">Se connecter <span class="material-symbols-rounded">arrow_forward</span></button>
-        <button class="outline-button" type="button" id="passkey-login-button">Se connecter avec une clé d’accès</button>
+        <div id="login-credentials">
+          <label for="login-username">Pseudonyme</label>
+          <input id="login-username" name="username" autocomplete="username" minlength="3" maxlength="24" required placeholder="Votre pseudonyme">
+          <label for="login-password">Mot de passe</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required placeholder="Votre mot de passe">
+          <button class="primary-button" type="submit">Se connecter <span class="material-symbols-rounded">arrow_forward</span></button>
+          <button class="outline-button" type="button" id="passkey-login-button">Se connecter avec une clé d’accès</button>
+        </div>
+      </form>
+      <form id="login-second-factor" class="auth-form" hidden>
+        <p class="field-help">Confirmez votre identité pour terminer la connexion.</p>
+        <label for="login-second-factor-code">Code à six chiffres</label>
+        <input id="login-second-factor-code" name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="000000">
+        <button class="primary-button" type="submit">Vérifier et continuer <span class="material-symbols-rounded">arrow_forward</span></button>
+        <button class="outline-button" type="button" id="login-second-factor-passkey" hidden>Utiliser une clé d’accès</button>
+        <button class="text-button" type="button" id="login-second-factor-back">Retour à la connexion</button>
       </form>
       <form id="register-panel" class="auth-form" hidden>
         <label for="register-username">Pseudonyme</label>
