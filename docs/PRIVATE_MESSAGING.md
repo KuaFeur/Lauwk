@@ -1,68 +1,84 @@
-# Private messaging transport and API
+# Private messaging, groups and transport
 
-**Status:** the authenticated server-side transport API and database schema are implemented. The web messaging interface, client-side encryption, post-quantum handshake/ratchet, group rekeying, and real-time delivery are not implemented. This is not yet a usable or production-ready encrypted messenger.
+**Status:** the web application, authenticated messaging API and browser-facing MLS/WASM client are integrated. The cryptographic implementation is experimental and has not received an independent security audit. CI verifies compilation and selected protocol/API flows; it does not certify production security.
 
 ## Security boundary
 
-The server is designed to relay opaque client-generated envelopes. It does not decrypt them, but the current API cannot prove that a client actually encrypted its data. A malicious or unfinished client could submit plaintext bytes. Until the client cryptographic implementation is integrated, no end-to-end encryption claim is valid and the UI must not send real user content through these endpoints.
+The server relays opaque client-generated envelopes. It does not hold MLS private keys or decrypt message content. It cannot prove that arbitrary client-supplied bytes are valid ciphertext.
 
-- Message bodies, reaction payloads and group metadata are stored as opaque byte envelopes.
-- Device bundles contain public protocol material only.
-- Private identity keys, KEM secret keys, ratchet state, attachment keys and plaintext must remain on user devices.
-- The server must never generate conversation content keys or accept a plaintext message field.
-- Every conversation operation authenticates the session and checks active membership.
-- Every message/reaction/upload write binds the sending device to the authenticated account.
-- A revoked device cannot publish new messages or reactions.
-- Group membership changes require client-side cryptographic rekeying. The current API only creates the initial membership set; it does not yet support adding/removing members.
+- The browser client uses OpenMLS with the draft `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87` ciphersuite and the libcrux provider.
+- The selected suite uses ML-KEM-1024, ML-DSA-87, AES-256-GCM and SHA-512.
+- The application uses a separate local unlock passphrase; it is not sent to the server.
+- Encrypted MLS state snapshots and a locally encrypted message cache are stored in IndexedDB.
+- The client persists updated MLS state before sending outbound messages or acknowledging inbound state-changing events.
+- Attachments are encrypted in the browser before chunked upload. Attachment keys and file metadata travel inside encrypted message content.
+- Group invitations are sent as encrypted invitation cards in direct conversations. An invitee becomes a group member only after explicit acceptance.
+- The server still sees account/device identifiers, conversation membership, sender IDs, timestamps, message relationships, file sizes and transfer metadata.
+
+This is not a claim of independently verified end-to-end or post-quantum security. The ciphersuite is draft-based and OpenMLS is a release candidate. See [Cryptography](CRYPTOGRAPHY.md) and [the cryptographic runtime notes](../crypto-prototype/README.md).
 
 ## Database migrations
 
-Migrations 0003–0006 define:
+Migrations 0003–0016 define:
 
 | Table | Purpose |
 | --- | --- |
 | `devices` | Account-owned devices and revocation timestamps |
-| `device_key_bundles` | Bounded public key bundles and protocol version |
-| `conversations` | Direct/group conversation metadata; group metadata is an opaque envelope |
-| `conversation_members` | Membership and owner/member role |
+| `device_key_bundles` | Public device KeyPackages and protocol version |
+| `conversations` | Direct/group conversation metadata |
+| `conversation_members` | Active membership and owner/member role |
 | `direct_conversation_pairs` | Canonical pair uniqueness for direct conversations |
-| `encrypted_messages` | Opaque message envelope, sender/device binding, reply reference and edit/delete state |
+| `encrypted_messages` | Opaque message envelope, sender/device binding, optional target device, replies and edit/delete state |
 | `message_reactions` | Opaque reaction envelopes, actor/device binding and idempotency |
 | `attachments` | Upload state, size, chunk count and whole-file digest |
 | `attachment_chunks` | Per-chunk size and SHA-256 metadata; chunk bytes live on persistent storage |
 | `message_attachments` | Links a completed attachment to one message |
+| `user_blocks` | Account-level block relationships |
+| `conversation_devices` | Device membership in an MLS conversation |
+| `conversation_device_join_locks` | Serializes concurrent device-join operations |
+| `group_invitations` | Pending, accepted, declined, revoked and expiring group invitations |
 
-No filename, MIME type, message plaintext, reaction text, private key or attachment key is stored in these tables. Conversation membership, sender IDs, timestamps, message relationships, file sizes and transfer metadata remain visible to the server.
+No filename, MIME type, message plaintext, reaction text, private key or attachment key is stored in these tables.
 
 ## HTTP API
 
-All routes are same-origin and require the existing `lauwk_session` cookie. State-changing requests also require the exact configured `Origin`. Responses use `Cache-Control: private, no-store`.
+All routes are same-origin and use the `lauwk_session` cookie. State-changing requests require the exact configured `Origin`. Responses use `Cache-Control: private, no-store`.
 
 ### Devices
 
-- `GET /api/devices` — list the authenticated user's active devices and public bundles.
-- `POST /api/devices` — register a device and publish its bounded public bundle. This binds the current unbound session to that device.
-- `DELETE /api/devices/{device_id}` — revoke one of the authenticated user's devices and immediately expire all sessions bound to it.
+- `GET /api/devices` — list the authenticated user's active devices.
+- `POST /api/devices` — register a device and publish its public KeyPackage.
+- `PUT /api/devices/{device_id}/key-package` — rotate the public KeyPackage.
+- `POST /api/devices/{device_id}/bind` — bind the current session to an existing device.
+- `DELETE /api/devices/{device_id}` — revoke one of the authenticated user's devices and expire its bound sessions.
 - `GET /api/users/{username}/devices` — retrieve another user's active public device bundles.
+- `POST /api/conversations/{conversation_id}/devices/self` — mark the current device as joined to an MLS group.
+- `POST|DELETE /api/conversations/{conversation_id}/device-joins/claim` — claim/release the short-lived lock used to add pending devices and deliver targeted Welcomes.
 
-Messaging API sessions must be bound to an active device. A newly authenticated session is initially unbound and cannot read or mutate messaging resources until it registers a device. Each session is bound to one device; revoking that device expires its sessions. A secure QR-based pairing flow, key transparency, signed bundle rotation and independent verification are still missing.
+A session is bound to one device for messaging writes. Revoked devices cannot publish new messages or reactions. A secure QR-based pairing flow, key transparency, signed bundle rotation and independent device verification remain incomplete.
 
-### Conversations
+### Conversations and group invitations
 
-- `GET /api/conversations` — list conversations for the authenticated user, including active members.
+- `GET /api/conversations` — list active conversations and members.
 - `POST /api/conversations/direct` — create or retrieve the unique direct conversation for a pseudonym.
-- `POST /api/conversations/group` — create a private group with an encrypted metadata envelope and up to 100 members, including the owner.
+- `POST /api/conversations/group` — create a private group. The creator is the only initial member; selected people are not silently added.
+- `POST /api/conversations/{conversation_id}/invites` — create a pending invitation for a pseudonym. The creator receives an invitation ID.
+- `POST /api/group-invitations/{invitation_id}/accept` — accept an invitation and become a group member.
+- `POST /api/group-invitations/{invitation_id}/decline` — decline an invitation.
+- `PATCH /api/conversations/{conversation_id}/metadata` — store an opaque group metadata envelope.
 
-The group metadata envelope is opaque. Group member addition/removal and authenticated membership-change events are not implemented.
+The browser creates or reuses a direct MLS conversation with each invitee and sends the invitation card as encrypted application content. The card identifies the group, inviter and invitation ID and includes a **Rejoindre le groupe** action. The server validates the invitation against the authenticated invitee before adding membership. The owner client then adds the invitee's active devices to the MLS group and sends targeted Welcome messages. The inbox refresh process retries pending device joins while the inviter is online.
+
+An invitation is not membership. Declined invitations can be reissued; invitations expire after 14 days. Blocks are checked both when an invitation is created and when it is accepted. Groups are capped at 100 active members plus pending invitations.
 
 ### Messages
 
-- `GET /api/conversations/{conversation_id}/messages` — fetch a bounded page of up to 50 messages, with an optional `before` message cursor.
-- `POST /api/conversations/{conversation_id}/messages` — publish an opaque envelope, optional reply reference and up to 32 completed attachments.
+- `GET /api/conversations/{conversation_id}/messages` — fetch a bounded page of messages, with an optional `before` cursor.
+- `POST /api/conversations/{conversation_id}/messages` — publish an opaque envelope, optional reply reference and completed attachments.
 - `PATCH /api/messages/{message_id}` — replace the sender's current envelope; only the original sender may edit.
-- `DELETE /api/messages/{message_id}` — create a deletion tombstone; only the original sender may delete. Reactions are removed and attached files become unavailable.
+- `DELETE /api/messages/{message_id}` — create a deletion tombstone; only the original sender may delete.
 
-A reply is represented by a message ID in the same conversation. The quoted text/preview must be included in the encrypted client envelope, not sent as plaintext metadata. Edits replace the current envelope; edit history is not currently exposed.
+Replies are represented by a message ID in the same conversation. Quoted text is kept inside encrypted client content, not plaintext server metadata. Edits replace the current envelope; edit history is not exposed.
 
 ### Reactions
 
@@ -70,29 +86,30 @@ A reply is represented by a message ID in the same conversation. The quoted text
 - `POST /api/messages/{message_id}/reactions` — add a reaction envelope from an active device.
 - `DELETE /api/reactions/{reaction_id}` — remove the authenticated user's reaction.
 
-The server cannot read or deduplicate semantic reaction types because reaction content is opaque.
+The server cannot read semantic reaction types because reaction content is opaque.
 
 ### Attachments (up to 500 MB)
 
 - `POST /api/attachments/uploads` — create an upload.
-- `PUT /api/attachments/uploads/{upload_id}/chunks/{index}` — upload one binary chunk.
+- `PUT /api/attachments/uploads/{upload_id}/chunks/{index}` — upload one encrypted binary chunk.
 - `GET /api/attachments/uploads/{upload_id}` — inspect uploaded chunks and resume an incomplete upload.
 - `POST /api/attachments/uploads/{upload_id}` — finalize and verify the whole-file SHA-256 digest.
 - `GET /api/attachments/{attachment_id}/chunks/{index}` — download one chunk, only for an active conversation member and only after the attachment is linked to a message.
 
 Transfer properties:
 
-- Maximum stored payload: **500,000,000 bytes (500 MB decimal)**.
+- Maximum plaintext payload: **500,000,000 bytes (500 MB decimal)**.
 - Fixed chunk size: **4 MiB**; the final chunk may be smaller.
+- Encrypted ciphertext overhead is bounded separately.
 - At most five incomplete uploads per user.
-- Incomplete uploads expire after 24 hours and are cleaned during a later upload creation.
-- Each chunk is checked against its stored SHA-256 digest; finalization verifies the SHA-256 digest of the complete byte stream.
+- Incomplete uploads expire after 24 hours and are cleaned during later upload creation/startup reconciliation.
+- Each chunk is checked against its stored SHA-256 digest; finalization verifies the SHA-256 digest of the complete ciphertext stream.
 - Re-uploading an identical chunk is idempotent; a different payload for an existing chunk is rejected.
-- The server stores chunks under `DATA_DIR/attachments/{uuid}`; chunk writes are synced before their database records are committed. Startup reconciliation removes orphan/deleted directories, expires incomplete uploads and marks ready attachments unavailable if chunk files are missing or have incorrect lengths. The Pelican data volume must be persistent and included in backup/restore procedures.
+- Chunks are stored under `DATA_DIR/attachments/{uuid}`; the Pelican data volume must be persistent and included in backup/restore procedures.
 - Completed files remain available until their owning message is deleted.
 - The server stores no filename, MIME type or plaintext attachment key.
 
-The upload API treats the bytes as opaque. It does **not** encrypt files itself or verify that the client encrypted them. The future client must encrypt each chunk before upload and keep the attachment key and original file metadata inside the message's encrypted envelope. Chunking avoids buffering a 500 MB file in RAM.
+The server does not encrypt attachments itself or verify that the client encrypted them. The browser encrypts chunks before upload and keeps the attachment key and original file metadata inside the encrypted message envelope.
 
 ## Authorization and consistency rules
 
@@ -102,21 +119,23 @@ The upload API treats the bytes as opaque. It does **not** encrypt files itself 
 4. Message IDs are also used as client idempotency IDs per device.
 5. Replies must reference an undeleted message in the same conversation.
 6. Only the original sender may edit or delete a message.
-7. Attachments must be complete, uploaded by the sender, and belong to the same conversation before they can be attached.
+7. Attachments must be complete, uploaded by the sender and belong to the same conversation before they can be attached.
 8. An attachment cannot be linked to more than one message.
 9. A download requires active membership and a live message-attachment link.
 10. Deleting a message removes its reactions, detaches its files, marks the files deleted and removes their chunk directory.
+11. Group invitees are not members until the invitation is accepted.
+12. Accepting a group invitation rechecks block relationships and invitation expiry.
+13. Account deletion revokes pending invitations, leaves conversations, revokes devices and removes device-group membership; the immutable account UUID is not reused.
 
 ## Current limitations and release blockers
 
-- No browser messaging UI is connected to these endpoints yet.
-- No client-side encryption implementation is integrated.
-- No PQXDH/ML-KEM handshake, Double/Triple Ratchet or SPQR/ML-KEM Braid is integrated.
-- No authenticated multi-device pairing, key transparency, key verification UI or secure recovery.
-- No group membership-change protocol or group rekeying.
-- No WebSocket/SSE real-time delivery, push notifications or delivery receipts.
-- No independent cryptographic or penetration-test audit.
-- No per-IP/network message throttling or general message-rate quotas yet.
-- CI smoke tests use opaque fixture bytes to test relay/storage mechanics; they do not prove encryption.
+- The MLS ciphersuite is draft-based and the OpenMLS dependency is a release candidate; no independent cryptographic audit has been completed.
+- No key transparency, safety-number/key verification UI, QR-based device pairing or secure account/key recovery.
+- No complete interoperability matrix across browsers, devices and concurrent multi-device joins.
+- No WebSocket/SSE delivery or push notifications. The browser currently polls the inbox and selected message history.
+- No per-IP/network message throttling or general message-rate quotas.
+- Redis is bundled but is not yet used by messaging APIs.
+- Long-term message/attachment retention and verified backup/restore operations are not finalized.
+- CI smoke tests verify transport, group invitation acceptance, account deletion isolation and selected crypto round trips; they do not prove complete end-to-end security.
 
-Do not deploy this as a user-facing messaging service until the client protocol, user interface, abuse controls, retention/backup operations and independent security review are complete.
+Do not claim production-grade end-to-end or post-quantum security until the protocol and implementation have undergone independent review, interoperability testing, fuzzing, crash/replay testing and an external penetration test.
