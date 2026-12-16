@@ -1746,6 +1746,11 @@
 
   $$("[data-page]").forEach(button => button.addEventListener("click", () => showPage(button.dataset.page)));
   $("#create-button").addEventListener("click", openCreateDialog);
+  $("#start-conversation").addEventListener("click", createConversationFromSelection);
+  $("#close-create-dialog").addEventListener("click", () => createDialog.close());
+  createDialog.addEventListener("click", event => {
+    if (event.target === createDialog) createDialog.close();
+  });
   $("#empty-create").addEventListener("click", openCreateDialog);
   $("#empty-create-main").addEventListener("click", openCreateDialog);
   $("#add-member").addEventListener("click", addMember);
