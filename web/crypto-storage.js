@@ -106,7 +106,7 @@ export async function loadDeviceCryptoState(accountId, deviceId) {
   if (identity && (identity.byteLength === 0 || identity.byteLength > 256)) {
     throw new Error("Invalid stored MLS identity.");
   }
-  return { snapshot: new Uint8Array(bytes), signaturePublicKey, identity };
+  return { snapshot: new Uint8Array(bytes), signaturePublicKey, identity, processedMessages: record.processedMessages || {} };
 }
 
 /**
@@ -121,7 +121,7 @@ export async function loadEncryptedSnapshot(accountId, deviceId) {
  * Atomically persist an already-encrypted snapshot.
  * This must complete before an outbound MLS message is sent to the server.
  */
-export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey = null, identity = null) {
+export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey = null, identity = null, processedMessages = {}) {
   const key = storageKey(accountId, deviceId);
   const bytes = snapshot instanceof Uint8Array ? new Uint8Array(snapshot) : new Uint8Array(snapshot);
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_SNAPSHOT_BYTES) {
@@ -147,6 +147,7 @@ export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signa
     snapshot: bytes,
     signaturePublicKey: publicKeyBytes,
     identity: identityBytes,
+    processedMessages,
     updatedAt: new Date().toISOString(),
   }, key);
   await done;
