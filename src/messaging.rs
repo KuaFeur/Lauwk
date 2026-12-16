@@ -180,6 +180,16 @@ struct GroupRequest { name_envelope: Option<String>, members: Vec<String>, devic
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GroupInvitationRequest { username: String }
+
+#[derive(Serialize)]
+struct GroupInvitationResponse { id: Uuid, conversation_id: Uuid, username: String }
+
+#[derive(Serialize)]
+struct GroupInvitationAccepted { conversation_id: Uuid }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MetadataRequest { envelope: String }
 
 #[derive(Deserialize)]
@@ -350,6 +360,9 @@ pub fn router(state: MessagingState) -> Router {
         .route("/conversations", get(list_conversations))
         .route("/conversations/direct", post(create_direct))
         .route("/conversations/group", post(create_group))
+        .route("/conversations/{id}/invites", post(create_group_invitation))
+        .route("/group-invitations/{id}/accept", post(accept_group_invitation))
+        .route("/group-invitations/{id}/decline", post(decline_group_invitation))
         .route("/conversations/{id}/metadata", patch(update_conversation_metadata))
         .route("/conversations/{id}/messages", get(list_messages).post(send_message))
         .route("/messages/{id}", patch(edit_message).delete(delete_message))
@@ -774,12 +787,98 @@ async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, J
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO conversations(id,kind,created_by,metadata_envelope) VALUES($1,'group',$2,$3)")
         .bind(id).bind(user_id).bind(&name).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
-    for member in ids {
-        sqlx::query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,CASE WHEN $2=$3 THEN 'owner' ELSE 'member' END)")
-            .bind(id).bind(member).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
-    }
+    // Invitees are deliberately not members yet. They gain access only after
+    // accepting a private invitation; the owner remains the sole initial member.
+    sqlx::query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'owner')")
+        .bind(id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     conversation_response(&state, id, StatusCode::CREATED).await
+}
+
+async fn create_group_invitation(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(input): Json<GroupInvitationRequest>,
+) -> Result<(StatusCode, Json<GroupInvitationResponse>), ApiError> {
+    require_origin(&state, &headers)?;
+    let inviter_id = current_user(&state, &headers).await?;
+    let username = input.username.trim().to_ascii_lowercase();
+    if !(3..=24).contains(&username.len()) || !username.is_ascii()
+        || !username.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Pseudonyme invalide."));
+    }
+    let is_owner: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id WHERE c.id=$1 AND c.kind='group' AND c.created_by=$2 AND cm.user_id=$2 AND cm.left_at IS NULL)"
+    ).bind(conversation_id).bind(inviter_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if !is_owner {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le créateur du groupe peut envoyer des invitations."));
+    }
+    let invitee = sqlx::query("SELECT id,username FROM users WHERE username=$1 AND disabled_at IS NULL")
+        .bind(&username).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Utilisateur introuvable."))?;
+    let invitee_id: Uuid = invitee.try_get("id").map_err(|_| ApiError::internal())?;
+    let canonical_username: String = invitee.try_get("username").map_err(|_| ApiError::internal())?;
+    if invitee_id == inviter_id {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Vous ne pouvez pas vous inviter vous-même."));
+    }
+    let blocked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_user_id=$1 AND blocked_user_id=$2) OR (blocker_user_id=$2 AND blocked_user_id=$1))"
+    ).bind(inviter_id).bind(invitee_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if blocked {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "Invitation impossible en raison d'un blocage."));
+    }
+    let already_member: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL)"
+    ).bind(conversation_id).bind(invitee_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if already_member {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Cette personne est déjà membre du groupe."));
+    }
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO group_invitations(id,conversation_id,inviter_user_id,invitee_user_id) VALUES($1,$2,$3,$4) ON CONFLICT(conversation_id,invitee_user_id,status) DO UPDATE SET id=EXCLUDED.id,inviter_user_id=EXCLUDED.inviter_user_id,created_at=NOW(),expires_at=NOW()+INTERVAL '14 days',responded_at=NULL"
+    ).bind(id).bind(conversation_id).bind(inviter_id).bind(invitee_id)
+      .execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok((StatusCode::CREATED, Json(GroupInvitationResponse { id, conversation_id, username: canonical_username })))
+}
+
+async fn accept_group_invitation(
+    State(state): State<MessagingState>,
+    Path(invitation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<GroupInvitationAccepted>, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let row = sqlx::query(
+        "SELECT conversation_id FROM group_invitations WHERE id=$1 AND invitee_user_id=$2 AND status='pending' AND expires_at>NOW() FOR UPDATE"
+    ).bind(invitation_id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
+      .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Invitation introuvable, expirée ou déjà traitée."))?;
+    let conversation_id: Uuid = row.try_get("conversation_id").map_err(|_| ApiError::internal())?;
+    sqlx::query(
+        "INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'member') ON CONFLICT(conversation_id,user_id) DO UPDATE SET left_at=NULL,joined_at=NOW(),role='member'"
+    ).bind(conversation_id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("UPDATE group_invitations SET status='accepted',responded_at=NOW() WHERE id=$1")
+        .bind(invitation_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(Json(GroupInvitationAccepted { conversation_id }))
+}
+
+async fn decline_group_invitation(
+    State(state): State<MessagingState>,
+    Path(invitation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let result = sqlx::query(
+        "UPDATE group_invitations SET status='declined',responded_at=NOW() WHERE id=$1 AND invitee_user_id=$2 AND status='pending'"
+    ).bind(invitation_id).bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Invitation introuvable ou déjà traitée."));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn conversation_response(state: &MessagingState, id: Uuid, status: StatusCode) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
