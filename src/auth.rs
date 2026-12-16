@@ -464,7 +464,7 @@ async fn delete_account(
     let tombstone = format!("deleted_{}", &user_id.simple().to_string()[..16]);
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let changed = sqlx::query(
-        "UPDATE users SET username=$1, password_hash=$2, disabled_at=NOW(),totp_secret=NULL,totp_pending_secret=NULL,totp_enabled=FALSE \
+        "UPDATE users SET username=$1, password_hash=$2, disabled_at=NOW(),avatar_mime=NULL,avatar_data=NULL,totp_secret=NULL,totp_pending_secret=NULL,totp_enabled=FALSE \
          WHERE id=$3 AND disabled_at IS NULL",
     )
     .bind(tombstone)
@@ -1041,6 +1041,21 @@ fn with_session_cookie(mut response: Response, state: &AuthState, token: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn totp_matches_rfc_6238_sha1_vector() {
+        assert_eq!(totp_code(b"12345678901234567890", 59), "287082");
+    }
+
+    #[test]
+    fn encrypted_totp_secret_is_bound_to_password_and_account() {
+        let user_id = Uuid::new_v4();
+        let secret = b"01234567890123456789";
+        let encrypted = encrypt_totp_secret("a-long-test-password", user_id, secret).unwrap();
+        assert_eq!(decrypt_totp_secret("a-long-test-password", user_id, &encrypted).unwrap(), secret);
+        assert!(decrypt_totp_secret("wrong-password", user_id, &encrypted).is_err());
+        assert!(decrypt_totp_secret("a-long-test-password", Uuid::new_v4(), &encrypted).is_err());
+    }
 
     #[test]
     fn usernames_are_normalized_and_bounded() {
