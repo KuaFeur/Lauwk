@@ -109,6 +109,12 @@ impl LauwkCryptoState {
     /// Create a group whose ID is the server's 16-byte conversation UUID.
     pub fn create_group(&self, conversation_id: Vec<u8>) -> Result<Vec<u8>, JsValue> {
         let group_id = checked_group_id(&conversation_id)?;
+        if MlsGroup::load(self.provider.storage(), &group_id)
+            .map_err(|error| JsValue::from_str(&format!("load existing MLS group: {error:?}")))?
+            .is_some()
+        {
+            return Ok(group_id.to_vec());
+        }
         let signer = self.signer()?;
         let identity = self.identity.as_ref().ok_or_else(|| JsValue::from_str("MLS identity is not initialized"))?;
         let credential = BasicCredential::new(identity.clone());
