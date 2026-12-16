@@ -563,6 +563,7 @@
       renderMessageList(conversation, messages);
       input.disabled = !hasGroup;
       send.disabled = !hasGroup;
+      $("#attach-button").disabled = !hasGroup;
     } catch (error) {
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Impossible de charger cette conversation : " + error.message;
@@ -676,7 +677,9 @@
     attachButton.disabled = true;
     sendButton.disabled = true;
     let uploadId = null;
+    let messageSent = false;
     try {
+      if (!cryptoClient.hasGroup(selectedConversation.id)) throw new Error("Le chiffrement de cette conversation n’est pas encore initialisé.");
       const config = await request("/api/attachments/config");
       if (!file.size || file.size > config.max_file_bytes) {
         throw new Error("Le fichier doit peser au maximum 500 Mo.");
@@ -759,16 +762,20 @@
         }),
       });
       await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(result));
+      messageSent = true;
       replyTarget = null;
       $("#reply-preview").hidden = true;
       $("#crypto-status").hidden = true;
       await loadConversationMessages(selectedConversation);
     } catch (error) {
+      if (uploadId && !messageSent) {
+        try { await request("/api/attachments/" + encodeURIComponent(uploadId), { method: "DELETE", body: JSON.stringify({}) }); } catch {}
+      }
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Transfert impossible : " + error.message;
     } finally {
-      attachButton.disabled = false;
-      sendButton.disabled = false;
+      attachButton.disabled = !cryptoClient || !selectedConversation || !cryptoClient.hasGroup(selectedConversation.id);
+      sendButton.disabled = !cryptoClient || !selectedConversation || !cryptoClient.hasGroup(selectedConversation.id);
       $("#attachment-input").value = "";
     }
   }
