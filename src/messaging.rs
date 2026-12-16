@@ -173,7 +173,11 @@ struct BlockItem { username: String, blocked_at: String }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct GroupRequest { name_envelope: String, members: Vec<String>, device_id: Uuid }
+struct GroupRequest { name_envelope: Option<String>, members: Vec<String>, device_id: Uuid }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MetadataRequest { envelope: String }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -325,6 +329,7 @@ pub fn router(state: MessagingState) -> Router {
         .route("/conversations", get(list_conversations))
         .route("/conversations/direct", post(create_direct))
         .route("/conversations/group", post(create_group))
+        .route("/conversations/{id}/metadata", patch(update_conversation_metadata))
         .route("/conversations/{id}/messages", get(list_messages).post(send_message))
         .route("/messages/{id}", patch(edit_message).delete(delete_message))
         .route("/messages/{id}/reactions", get(list_reactions).post(add_reaction))
@@ -690,11 +695,28 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
     conversation_response(&state, id, StatusCode::CREATED).await
 }
 
+async fn update_conversation_metadata(State(state): State<MessagingState>, Path(conversation_id): Path<Uuid>, headers: HeaderMap, Json(input): Json<MetadataRequest>) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    require_member(&state, user_id, conversation_id).await?;
+    let device_id = current_device_id(&state, &headers).await?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    let role: String = sqlx::query_scalar("SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL")
+        .bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if role != "owner" {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire peut modifier les métadonnées du groupe."));
+    }
+    let envelope = decode_envelope(&input.envelope, 4096)?;
+    sqlx::query("UPDATE conversations SET metadata_envelope=$1,updated_at=NOW() WHERE id=$2")
+        .bind(envelope).bind(conversation_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<GroupRequest>) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
     require_origin(&state, &headers)?;
     let user_id = current_user(&state, &headers).await?;
     require_device(&state, user_id, input.device_id, &headers).await?;
-    let name = decode_envelope(&input.name_envelope, 4096)?;
+    let name = input.name_envelope.as_deref().map(|value| decode_envelope(value, 4096)).transpose()?;
     if input.members.len() > MAX_GROUP_MEMBERS - 1 { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Un groupe ne peut pas dépasser 100 membres.")); }
     let mut usernames = input.members.into_iter().map(|n| n.trim().to_ascii_lowercase()).collect::<Vec<_>>();
     usernames.sort(); usernames.dedup();
