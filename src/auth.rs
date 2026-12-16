@@ -450,7 +450,7 @@ async fn delete_account(
     let tombstone = format!("deleted_{}", &user_id.simple().to_string()[..16]);
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let changed = sqlx::query(
-        "UPDATE users SET username=$1, password_hash=$2, disabled_at=NOW() \
+        "UPDATE users SET username=$1, password_hash=$2, disabled_at=NOW(),totp_secret=NULL,totp_pending_secret=NULL,totp_enabled=FALSE \
          WHERE id=$3 AND disabled_at IS NULL",
     )
     .bind(tombstone)
