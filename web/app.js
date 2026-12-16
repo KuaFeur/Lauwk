@@ -28,6 +28,7 @@
   let messagePollTimer = null;
   let loadingMessages = false;
   let replyTarget = null;
+  let reactionsByMessage = new Map();
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -288,10 +289,34 @@
     }
   }
 
-  async function processConversationMessages(conversation, messages) {
+  async function processConversationEvents(conversation, events) {
     let hasGroup = cryptoClient.hasGroup(conversation.id);
-    const ordered = messages.slice().reverse();
-    for (const message of ordered) {
+    for (const event of events) {
+      if (event.eventType === "reaction") {
+        const key = event.id + ":reaction";
+        if (cryptoClient.isProcessed(conversation.id, key)) continue;
+        if (!hasGroup) {
+          await cryptoClient.markProcessed(conversation.id, key);
+          continue;
+        }
+        try {
+          const envelope = cryptoClient.unwrapEnvelope(event.envelope);
+          if (envelope.kind !== "reaction") {
+            await cryptoClient.markProcessed(conversation.id, key);
+            continue;
+          }
+          if (event.actor_device_id === cryptoClient.deviceId) {
+            await cryptoClient.markProcessed(conversation.id, key);
+          } else {
+            await cryptoClient.processMessage(conversation.id, envelope.payload, event.id, key);
+          }
+        } catch {
+          await cryptoClient.markProcessed(conversation.id, key);
+        }
+        continue;
+      }
+
+      const message = event;
       const key = messageVersionKey(message);
       if (cryptoClient.isProcessed(conversation.id, key)) continue;
       if (message.deleted) {
@@ -300,7 +325,7 @@
       }
       let envelope;
       try { envelope = cryptoClient.unwrapEnvelope(message.envelope); }
-      catch (error) {
+      catch {
         await cryptoClient.markProcessed(conversation.id, key);
         continue;
       }
@@ -311,7 +336,10 @@
             await cryptoClient.processWelcome(envelope.payload, conversation.id, key);
             hasGroup = true;
             try { await cryptoClient.refreshKeyPackage(); }
-            catch (refreshError) { $("#crypto-status").hidden = false; $("#crypto-status").textContent = "Conversation prête, mais le renouvellement de la clé d’invitation a échoué : " + refreshError.message; }
+            catch (refreshError) {
+              $("#crypto-status").hidden = false;
+              $("#crypto-status").textContent = "Conversation prête, mais le renouvellement de la clé d’invitation a échoué : " + refreshError.message;
+            }
           } catch {
             await cryptoClient.markProcessed(conversation.id, key);
           }
@@ -374,6 +402,31 @@
       meta.className = "message-meta";
       meta.textContent = (Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })) + (message.edited_at ? " · Modifié" : "");
       item.append(meta);
+      const reactions = reactionsByMessage.get(message.id) || [];
+      if (reactions.length) {
+        const reactionBar = document.createElement("div");
+        reactionBar.className = "message-reactions";
+        const icons = { like: "thumb_up", heart: "favorite", laugh: "sentiment_very_satisfied", celebrate: "celebration", surprised: "sentiment_surprised" };
+        const grouped = new Map();
+        reactions.forEach(reaction => {
+          const current = grouped.get(reaction.reaction) || { count: 0, own: false, ids: [] };
+          current.count += 1;
+          current.own ||= reaction.actor_user_id === currentUser.id;
+          current.ids.push(reaction.id);
+          grouped.set(reaction.reaction, current);
+        });
+        grouped.forEach((value, reaction) => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "message-reaction" + (value.own ? " active" : "");
+          chip.innerHTML = '<span class="material-symbols-rounded">' + (icons[reaction] || "add_reaction") + '</span><span>' + value.count + '</span>';
+          chip.addEventListener("click", () => value.own
+            ? removeReaction(reactions.find(item => item.id === value.ids.find(id => reactions.some(candidate => candidate.id === id && candidate.actor_user_id === currentUser.id))))
+            : sendReaction(message, reaction));
+          reactionBar.append(chip);
+        });
+        item.append(reactionBar);
+      }
       if (!message.deleted) {
         const actions = document.createElement("div");
         actions.className = "message-actions";
@@ -387,6 +440,11 @@
           $("#message-input").focus();
         });
         actions.append(reply);
+        const react = document.createElement("button");
+        react.type = "button"; react.title = "Réagir"; react.setAttribute("aria-label", "Réagir");
+        react.innerHTML = '<span class="material-symbols-rounded">add_reaction</span>';
+        react.addEventListener("click", () => showReactionPicker(message, item));
+        actions.append(react);
         if (message.sender_user_id === currentUser.id) {
           const edit = document.createElement("button");
           edit.type = "button"; edit.title = "Modifier"; edit.setAttribute("aria-label", "Modifier");
@@ -413,8 +471,15 @@
     input.disabled = true;
     send.disabled = true;
     try {
-      let messages = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
-      let hasGroup = await processConversationMessages(conversation, messages);
+      let [messages, reactions] = await Promise.all([
+        request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages"),
+        request("/api/conversations/" + encodeURIComponent(conversation.id) + "/reactions"),
+      ]);
+      let events = [
+        ...messages.map(message => ({ ...message, eventType: "message" })),
+        ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
+      ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      let hasGroup = await processConversationEvents(conversation, events);
       if (!hasGroup && messages.length === 0) {
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
         if (ownMembership?.role === "owner") {
@@ -422,8 +487,15 @@
           $("#crypto-status").textContent = "Création du groupe chiffré et invitation des appareils…";
           await bootstrapConversationGroup(conversation);
           $("#crypto-status").hidden = true;
-          messages = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
-          hasGroup = await processConversationMessages(conversation, messages);
+          [messages, reactions] = await Promise.all([
+            request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages"),
+            request("/api/conversations/" + encodeURIComponent(conversation.id) + "/reactions"),
+          ]);
+          events = [
+            ...messages.map(message => ({ ...message, eventType: "message" })),
+            ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
+          ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+          hasGroup = await processConversationEvents(conversation, events);
         }
       }
       if (!hasGroup) {
@@ -431,6 +503,18 @@
         $("#crypto-status").textContent = "En attente d’une invitation chiffrée depuis un appareil déjà membre de cette conversation.";
       } else {
         $("#crypto-status").hidden = true;
+      }
+      reactionsByMessage = new Map();
+      for (const reaction of reactions) {
+        const plaintext = await cryptoClient.loadLocalMessage(reaction.id);
+        if (!plaintext) continue;
+        try {
+          const parsed = JSON.parse(plaintext);
+          if (parsed.type !== "reaction" || parsed.message_id !== reaction.message_id || !["like", "heart", "laugh", "celebrate", "surprised"].includes(parsed.reaction)) continue;
+          const entries = reactionsByMessage.get(reaction.message_id) || [];
+          entries.push({ ...reaction, reaction: parsed.reaction });
+          reactionsByMessage.set(reaction.message_id, entries);
+        } catch {}
       }
       for (const message of messages) {
         if (message.deleted) continue;
@@ -453,6 +537,54 @@
     } finally {
       loadingMessages = false;
     }
+  }
+
+  async function sendReaction(message, reaction) {
+    try {
+      const id = crypto.randomUUID();
+      const plaintext = new TextEncoder().encode(JSON.stringify({ type: "reaction", message_id: message.id, reaction }));
+      const encrypted = await cryptoClient.encryptMessage(selectedConversation.id, plaintext, id);
+      const envelope = cryptoClient.wrapEnvelope("reaction", encrypted);
+      const result = await request("/api/messages/" + encodeURIComponent(message.id) + "/reactions", {
+        method: "POST",
+        body: JSON.stringify({ id, device_id: cryptoClient.deviceId, envelope: cryptoClient.encodeEnvelope(envelope) }),
+      });
+      await cryptoClient.markProcessed(selectedConversation.id, result.id + ":reaction");
+      await loadConversationMessages(selectedConversation);
+    } catch (error) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Réaction impossible : " + error.message;
+    }
+  }
+
+  async function removeReaction(reaction) {
+    if (!reaction) return;
+    try {
+      await request("/api/reactions/" + encodeURIComponent(reaction.id), { method: "DELETE", body: JSON.stringify({}) });
+      await loadConversationMessages(selectedConversation);
+    } catch (error) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Suppression de la réaction impossible : " + error.message;
+    }
+  }
+
+  function showReactionPicker(message, item) {
+    const existing = item.querySelector(".reaction-picker");
+    if (existing) { existing.remove(); return; }
+    const picker = document.createElement("div");
+    picker.className = "reaction-picker";
+    const choices = [
+      ["like", "thumb_up"], ["heart", "favorite"], ["laugh", "sentiment_very_satisfied"],
+      ["celebrate", "celebration"], ["surprised", "sentiment_surprised"],
+    ];
+    choices.forEach(([reaction, icon]) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.title = reaction;
+      button.innerHTML = '<span class="material-symbols-rounded">' + icon + '</span>';
+      button.addEventListener("click", () => { picker.remove(); sendReaction(message, reaction); });
+      picker.append(button);
+    });
+    item.append(picker);
   }
 
   async function editMessage(message) {
