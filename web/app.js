@@ -373,6 +373,7 @@
             if (metadata.length <= 128) {
               $("#chat-title").textContent = metadata;
               conversation.name = metadata;
+              renderConversationList();
             }
           }
         }
@@ -488,10 +489,13 @@
         react.addEventListener("click", () => showReactionPicker(message, item));
         actions.append(react);
         if (message.sender_user_id === currentUser.id) {
-          const edit = document.createElement("button");
-          edit.type = "button"; edit.title = "Modifier"; edit.setAttribute("aria-label", "Modifier");
-          edit.innerHTML = '<span class="material-symbols-rounded">edit</span>';
-          edit.addEventListener("click", () => editMessage(message));
+          if (!message.attachment_ids?.length) {
+            const edit = document.createElement("button");
+            edit.type = "button"; edit.title = "Modifier"; edit.setAttribute("aria-label", "Modifier");
+            edit.innerHTML = '<span class="material-symbols-rounded">edit</span>';
+            edit.addEventListener("click", () => editMessage(message));
+            actions.append(edit);
+          }
           const remove = document.createElement("button");
           remove.type = "button"; remove.title = "Supprimer"; remove.setAttribute("aria-label", "Supprimer");
           remove.innerHTML = '<span class="material-symbols-rounded">delete</span>';
