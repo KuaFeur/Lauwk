@@ -1066,6 +1066,9 @@
           );
           const sent = await sendProtocolEnvelope(direct.id, "application", encrypted, null, messageId);
           await cryptoClient.saveLocalMessage(sent.id, JSON.stringify(invitationCard));
+          const directIndex = conversations.findIndex(item => item.id === direct.id);
+          if (directIndex >= 0) conversations[directIndex] = direct;
+          else conversations.unshift(direct);
         }
       }
       const existing = conversations.findIndex(item => item.id === conversation.id);
