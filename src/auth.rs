@@ -491,6 +491,8 @@ async fn delete_account(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM passkeys WHERE user_id=$1").bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM passkey_challenges WHERE user_id=$1").bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM user_blocks WHERE blocker_user_id=$1 OR blocked_user_id=$1")
         .bind(user_id)
         .execute(&mut *tx)
