@@ -271,6 +271,13 @@
       // without requiring them to reopen each group manually.
       for (const conversation of conversations) {
         if (conversation.kind !== "group" || !cryptoClient.hasGroup(conversation.id)) continue;
+        try {
+          await processPendingMemberRemovals(conversation);
+        } catch (error) {
+          $("#crypto-status").hidden = false;
+          $("#crypto-status").textContent = "Renouvellement cryptographique du groupe en attente : " + error.message;
+          continue;
+        }
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser?.id);
         if (ownMembership?.role !== "owner") continue;
         try { await invitePendingDevices(conversation); } catch {}
@@ -303,6 +310,61 @@
     });
     await client.markProcessed(conversationId, messageVersionKey(result));
     return result;
+  }
+
+  async function processPendingMemberRemovals(conversation) {
+    const client = cryptoClient;
+    if (!client || conversation.kind !== "group" || !client.hasGroup(conversation.id)) return false;
+    const base = "/api/conversations/" + encodeURIComponent(conversation.id) + "/member-removals";
+    let claimed = false;
+    try {
+      const events = await request(base + "/claim", { method: "POST", body: JSON.stringify({}) });
+      claimed = true;
+      for (const removal of events) {
+        const localKey = "member-removal-commit:" + removal.id;
+        let saved = await client.loadLocalMessage(localKey);
+        let commit;
+        if (saved && saved !== "started") {
+          commit = client.decodeBundle(saved);
+        } else {
+          if (saved === "started" && client.hasPendingCommit(conversation.id)) {
+            await client.clearPendingCommit(conversation.id);
+          } else if (client.hasPendingCommit(conversation.id)) {
+            throw new Error("Un commit MLS précédent doit être récupéré avant le retrait d’un membre.");
+          }
+          await client.saveLocalMessage(localKey, "started");
+          commit = await client.removeMember(
+            conversation.id,
+            removal.removed_user_id + ":" + removal.removed_device_id,
+          );
+          saved = client.encodeEnvelope(commit);
+          await client.saveLocalMessage(localKey, saved);
+        }
+
+        try {
+          await sendProtocolEnvelope(conversation.id, "commit", commit, null, removal.id);
+        } catch (error) {
+          if (error.status !== 409 || !error.message.includes("déjà été envoyé")) throw error;
+          await client.markProcessed(conversation.id, removal.id + "::0");
+        }
+
+        if (client.hasPendingCommit(conversation.id)) {
+          await client.mergePendingCommit(conversation.id);
+        }
+        await request(base + "/" + encodeURIComponent(removal.id) + "/complete", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        await client.saveLocalMessage("member-removal-complete:" + removal.id, "done");
+      }
+      return events.length > 0;
+    } finally {
+      if (claimed) {
+        try {
+          await request(base + "/claim", { method: "DELETE", body: JSON.stringify({}) });
+        } catch {}
+      }
+    }
   }
 
   async function invitePendingDevices(conversation) {
