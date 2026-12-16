@@ -37,7 +37,7 @@ FROM debian:bookworm-slim AS runtime
 ARG POSTGRES_MAJOR=19
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg gosu passwd postgresql-common \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg gosu passwd postgresql-common coturn \
     && printf '%s\n' 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
     && install -d /usr/share/keyrings \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/postgresql.gpg \
@@ -67,6 +67,6 @@ ENV PORT=6410 \
 ENV USER=container HOME=/home/container
 USER container
 WORKDIR /home/container
-EXPOSE 6410
+EXPOSE 6410 3478/udp 3478/tcp 49160-49200/udp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["/usr/local/bin/healthcheck.sh"]
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
