@@ -837,7 +837,7 @@ async fn create_group_invitation(
     }
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO group_invitations(id,conversation_id,inviter_user_id,invitee_user_id) VALUES($1,$2,$3,$4) ON CONFLICT(conversation_id,invitee_user_id,status) DO UPDATE SET id=EXCLUDED.id,inviter_user_id=EXCLUDED.inviter_user_id,created_at=NOW(),expires_at=NOW()+INTERVAL '14 days',responded_at=NULL"
+        "INSERT INTO group_invitations(id,conversation_id,inviter_user_id,invitee_user_id) VALUES($1,$2,$3,$4) ON CONFLICT(conversation_id,invitee_user_id) WHERE status='pending' DO UPDATE SET id=EXCLUDED.id,inviter_user_id=EXCLUDED.inviter_user_id,created_at=NOW(),expires_at=NOW()+INTERVAL '14 days',responded_at=NULL"
     ).bind(id).bind(conversation_id).bind(inviter_id).bind(invitee_id)
       .execute(&state.pool).await.map_err(|_| ApiError::internal())?;
     Ok((StatusCode::CREATED, Json(GroupInvitationResponse { id, conversation_id, username: canonical_username })))
