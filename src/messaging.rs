@@ -682,6 +682,13 @@ async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<U
         .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_device_join_locks WHERE locked_by_device_id=$1")
         .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    sqlx::query(
+        "INSERT INTO group_member_removal_events(id,conversation_id,removed_user_id,removed_device_id) \
+         SELECT gen_random_uuid(),cd.conversation_id,cd.user_id,cd.device_id \
+         FROM conversation_devices cd JOIN conversations c ON c.id=cd.conversation_id \
+         WHERE cd.device_id=$1 AND c.kind='group' \
+         ON CONFLICT(conversation_id,removed_device_id) DO NOTHING"
+    ).bind(device_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_devices WHERE device_id=$1")
         .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
