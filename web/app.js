@@ -587,17 +587,19 @@
   }
 
   async function sendReaction(message, reaction) {
+    const conversation = selectedConversation;
+    const client = cryptoClient;
     try {
       const id = crypto.randomUUID();
       const plaintext = new TextEncoder().encode(JSON.stringify({ type: "reaction", message_id: message.id, reaction }));
-      const encrypted = await cryptoClient.encryptMessage(selectedConversation.id, plaintext, id);
-      const envelope = cryptoClient.wrapEnvelope("reaction", encrypted);
+      const encrypted = await client.encryptMessage(conversation.id, plaintext, id);
+      const envelope = client.wrapEnvelope("reaction", encrypted);
       const result = await request("/api/messages/" + encodeURIComponent(message.id) + "/reactions", {
         method: "POST",
-        body: JSON.stringify({ id, device_id: cryptoClient.deviceId, envelope: cryptoClient.encodeEnvelope(envelope) }),
+        body: JSON.stringify({ id, device_id: client.deviceId, envelope: client.encodeEnvelope(envelope) }),
       });
-      await cryptoClient.markProcessed(selectedConversation.id, result.id + ":reaction");
-      await loadConversationMessages(selectedConversation);
+      await client.markProcessed(conversation.id, result.id + ":reaction");
+      await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Réaction impossible : " + error.message;
@@ -637,9 +639,11 @@
   async function editMessage(message) {
     const updated = window.prompt("Modifier le message", message.localText || "");
     if (updated == null || updated.trim() === "" || updated === message.localText) return;
+    const conversation = selectedConversation;
+    const client = cryptoClient;
     try {
-      const encrypted = await cryptoClient.encryptMessage(
-        selectedConversation.id,
+      const encrypted = await client.encryptMessage(
+        conversation.id,
         new TextEncoder().encode(updated),
         message.id,
       );
@@ -647,15 +651,15 @@
         method: "PATCH",
         body: JSON.stringify({
           protocol_version: 1,
-          envelope: cryptoClient.encodeEnvelope(cryptoClient.wrapEnvelope("application", encrypted)),
+          envelope: client.encodeEnvelope(client.wrapEnvelope("application", encrypted)),
         }),
       });
-      const latest = await request("/api/conversations/" + encodeURIComponent(selectedConversation.id) + "/messages");
+      const latest = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
       const changed = latest.find(item => item.id === message.id);
-      if (changed) await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(changed));
-      await loadConversationMessages(selectedConversation);
+      if (changed) await client.markProcessed(conversation.id, messageVersionKey(changed));
+      await loadConversationMessages(conversation);
     } catch (error) {
-      try { await cryptoClient.saveLocalMessage(message.id, message.localText || ""); } catch {}
+      try { await client.saveLocalMessage(message.id, message.localText || ""); } catch {}
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Modification impossible : " + error.message;
     }
@@ -663,11 +667,13 @@
 
   async function deleteMessage(message) {
     if (!window.confirm("Supprimer définitivement ce message pour tous les membres ?")) return;
+    const conversation = selectedConversation;
+    const client = cryptoClient;
     try {
       await request("/api/messages/" + encodeURIComponent(message.id), { method: "DELETE", body: JSON.stringify({}) });
       replyTarget = replyTarget?.id === message.id ? null : replyTarget;
       if (!replyTarget) $("#reply-preview").hidden = true;
-      await loadConversationMessages(selectedConversation);
+      await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Suppression impossible : " + error.message;
