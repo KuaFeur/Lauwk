@@ -734,6 +734,7 @@
       const metadata = {
         type: "attachment",
         attachment_id: upload.id,
+        conversation_id: selectedConversation.id,
         key: cryptoClient.encodeEnvelope(keyBytes),
         nonce_prefix: cryptoClient.encodeEnvelope(noncePrefix),
         file_name: file.name,
@@ -781,7 +782,7 @@
   }
 
   async function downloadEncryptedAttachment(message, metadata) {
-    if (!message.attachment_ids?.includes(metadata.attachment_id)) {
+    if (!message.attachment_ids?.includes(metadata.attachment_id) || metadata.conversation_id !== selectedConversation?.id) {
       throw new Error("Cette pièce jointe n’est pas liée à ce message.");
     }
     if (!Number.isInteger(metadata.plaintext_size) || metadata.plaintext_size < 1 || metadata.plaintext_size > 500_000_000 || !Number.isInteger(metadata.chunk_count) || metadata.chunk_count < 1 || metadata.chunk_count > 125) throw new Error("Métadonnées de fichier invalides.");
@@ -801,7 +802,7 @@
       const plaintext = await crypto.subtle.decrypt({
         name: "AES-GCM",
         iv: attachmentIv(noncePrefix, index),
-        additionalData: attachmentAad(message.conversation_id || selectedConversation.id, metadata.attachment_id, index, metadata.chunk_count, metadata.plaintext_size),
+        additionalData: attachmentAad(metadata.conversation_id, metadata.attachment_id, index, metadata.chunk_count, metadata.plaintext_size),
       }, key, ciphertext);
       chunks.push(plaintext);
       total += plaintext.byteLength;
