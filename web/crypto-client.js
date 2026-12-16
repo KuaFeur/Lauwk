@@ -8,7 +8,7 @@ import {
 let wasmReady;
 
 const ENVELOPE_MAGIC = new Uint8Array([0x4c, 0x57, 0x4b, 0x31]);
-const ENVELOPE_TYPES = Object.freeze({ application: 1, commit: 2, welcome: 3, metadata: 4 });
+const ENVELOPE_TYPES = Object.freeze({ application: 1, commit: 2, welcome: 3, metadata: 4, reaction: 5 });
 
 function wrapEnvelope(kind, payload) {
   const type = ENVELOPE_TYPES[kind];
