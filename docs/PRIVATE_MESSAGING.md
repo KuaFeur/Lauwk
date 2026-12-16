@@ -19,7 +19,7 @@ This is not a claim of independently verified end-to-end or post-quantum securit
 
 ## Database migrations
 
-Migrations 0003–0016 define:
+Migrations 0003–0019 define:
 
 | Table | Purpose |
 | --- | --- |
@@ -37,6 +37,7 @@ Migrations 0003–0016 define:
 | `conversation_devices` | Device membership in an MLS conversation |
 | `conversation_device_join_locks` | Serializes concurrent device-join operations |
 | `group_invitations` | Pending, accepted, declined, revoked and expiring group invitations |
+| `group_member_removal_events` | Pending MLS device removals, exclusive short-lived claims and completion records for account deletion/device revocation |
 
 No filename, MIME type, message plaintext, reaction text, private key or attachment key is stored in these tables.
 
