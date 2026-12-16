@@ -2,6 +2,7 @@ import init, { LauwkCryptoState } from "./crypto-pkg/lauwk_crypto_prototype.js";
 import {
   loadDeviceCryptoState,
   saveEncryptedSnapshot,
+  createLocalMessageVault,
 } from "./crypto-storage.js";
 
 let wasmReady;
@@ -80,7 +81,7 @@ export async function initializeCrypto(accountId, request) {
     }
     const identity = localState.identity;
     const signaturePublicKey = localState.signaturePublicKey;
-    return createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request });
+    return createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase });
   }
 
   deviceId = createDeviceId();
@@ -89,10 +90,11 @@ export async function initializeCrypto(accountId, request) {
   const context = new TextEncoder().encode(accountId + "/" + deviceId);
   const state = new LauwkCryptoState(passphrase, context, null, null, null);
   const keys = await registerDevice(request, state, accountId, deviceId, identity);
-  return createCryptoFacade({ state, accountId, deviceId, ...keys, request });
+  return createCryptoFacade({ state, accountId, deviceId, ...keys, request, passphrase });
 }
 
-function createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request }) {
+function createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase }) {
+  const vaultPromise = createLocalMessageVault(accountId, deviceId, passphrase);
   async function persist() {
     const snapshot = state.export_snapshot();
     await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity);
@@ -125,15 +127,24 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       await persist();
       return new Uint8Array(groupId);
     },
-    async encryptMessage(conversationId, plaintext) {
+    async encryptMessage(conversationId, plaintext, messageId) {
       const encrypted = state.encrypt_message(uuidBytes(conversationId), new Uint8Array(plaintext));
       await persist();
+      await (await vaultPromise).save(messageId, new TextDecoder().decode(plaintext));
       return new Uint8Array(encrypted);
     },
-    async processMessage(conversationId, envelope) {
+    async processMessage(conversationId, envelope, messageId) {
       const plaintext = await state.process_message(uuidBytes(conversationId), new Uint8Array(envelope));
       await persist();
-      return new Uint8Array(plaintext);
+      const bytes = new Uint8Array(plaintext);
+      if (bytes.length && messageId) await (await vaultPromise).save(messageId, new TextDecoder().decode(bytes));
+      return bytes;
+    },
+    async saveLocalMessage(messageId, plaintext) {
+      await (await vaultPromise).save(messageId, plaintext);
+    },
+    async loadLocalMessage(messageId) {
+      return (await vaultPromise).load(messageId);
     },
     async refreshKeyPackage() {
       const keyPackage = state.create_key_package(new Uint8Array(identity));
