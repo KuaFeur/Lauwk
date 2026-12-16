@@ -342,6 +342,14 @@ struct UploadStatus {
 }
 
 #[derive(Serialize)]
+struct GroupMemberRemoval {
+    id: Uuid,
+    removed_user_id: Uuid,
+    removed_device_id: Uuid,
+    created_at: String,
+}
+
+#[derive(Serialize)]
 struct UploadCompleted {
     attachment_id: Uuid,
     size_bytes: i64,
@@ -361,6 +369,8 @@ pub fn router(state: MessagingState) -> Router {
         .route("/conversations/direct", post(create_direct))
         .route("/conversations/group", post(create_group))
         .route("/conversations/{id}/invites", post(create_group_invitation))
+        .route("/conversations/{id}/member-removals/claim", post(claim_group_member_removals).delete(release_group_member_removals))
+        .route("/conversations/{id}/member-removals/{event_id}/complete", post(complete_group_member_removal))
         .route("/group-invitations/{id}/accept", post(accept_group_invitation))
         .route("/group-invitations/{id}/decline", post(decline_group_invitation))
         .route("/conversations/{id}/metadata", patch(update_conversation_metadata))
@@ -672,6 +682,13 @@ async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<U
         .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_device_join_locks WHERE locked_by_device_id=$1")
         .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    sqlx::query(
+        "INSERT INTO group_member_removal_events(id,conversation_id,removed_user_id,removed_device_id) \
+         SELECT gen_random_uuid(),cd.conversation_id,cd.user_id,cd.device_id \
+         FROM conversation_devices cd JOIN conversations c ON c.id=cd.conversation_id \
+         WHERE cd.device_id=$1 AND c.kind IN ('direct','group') \
+         ON CONFLICT(conversation_id,removed_device_id) DO NOTHING"
+    ).bind(device_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_devices WHERE device_id=$1")
         .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
@@ -687,7 +704,7 @@ async fn list_conversations(State(state): State<MessagingState>, headers: Header
     for row in rows {
         let id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
         let members = sqlx::query(
-            "SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role FROM conversation_members cm              JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at"
+            "SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role FROM conversation_members cm JOIN users u ON u.id=cm.user_id JOIN conversations c ON c.id=cm.conversation_id WHERE cm.conversation_id=$1 AND (cm.left_at IS NULL OR c.kind='direct') ORDER BY cm.joined_at"
         ).bind(id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
         let members = members.into_iter().map(|m| Ok(MemberItem {
             user_id: m.try_get("user_id").map_err(|_| ApiError::internal())?,
@@ -747,12 +764,104 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
     conversation_response(&state, id, StatusCode::CREATED).await
 }
 
+async fn group_member_removal_pending(state: &MessagingState, conversation_id: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL)"
+    ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())
+}
+
+async fn require_group_member(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
+    require_member(state, user_id, conversation_id).await?;
+    let is_group: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=$1 AND kind IN ('direct','group'))"
+    ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if is_group { Ok(()) } else { Err(ApiError::new(StatusCode::NOT_FOUND, "Groupe introuvable.")) }
+}
+
+async fn claim_group_member_removals(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<GroupMemberRemoval>>, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let (_, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_group_member(&state, user_id, conversation_id).await?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let rows = sqlx::query(
+        "WITH picked AS ( \
+             SELECT id FROM group_member_removal_events \
+             WHERE conversation_id=$1 AND processed_at IS NULL \
+               AND (claim_expires_at IS NULL OR claim_expires_at<=NOW() OR claimed_by_device_id=$2) \
+             ORDER BY created_at,id LIMIT 20 FOR UPDATE SKIP LOCKED \
+         ) \
+         UPDATE group_member_removal_events e \
+         SET claimed_by_device_id=$2,claim_expires_at=NOW()+INTERVAL '2 minutes' \
+         FROM picked WHERE e.id=picked.id \
+         RETURNING e.id,e.removed_user_id,e.removed_device_id,e.created_at::text AS created_at"
+    ).bind(conversation_id).bind(device_id).fetch_all(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    let removals = rows.into_iter().map(|row| Ok(GroupMemberRemoval {
+        id: row.try_get("id").map_err(|_| ApiError::internal())?,
+        removed_user_id: row.try_get("removed_user_id").map_err(|_| ApiError::internal())?,
+        removed_device_id: row.try_get("removed_device_id").map_err(|_| ApiError::internal())?,
+        created_at: row.try_get("created_at").map_err(|_| ApiError::internal())?,
+    })).collect::<Result<Vec<_>, ApiError>>()?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(Json(removals))
+}
+
+async fn release_group_member_removals(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let (_, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_group_member(&state, user_id, conversation_id).await?;
+    sqlx::query(
+        "UPDATE group_member_removal_events SET claimed_by_device_id=NULL,claim_expires_at=NULL \
+         WHERE conversation_id=$1 AND claimed_by_device_id=$2 AND processed_at IS NULL"
+    ).bind(conversation_id).bind(device_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn complete_group_member_removal(
+    State(state): State<MessagingState>,
+    Path((conversation_id, event_id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let (_, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_group_member(&state, user_id, conversation_id).await?;
+    let updated = sqlx::query(
+        "UPDATE group_member_removal_events SET processed_at=NOW(),processed_by_device_id=$1, \
+         claimed_by_device_id=NULL,claim_expires_at=NULL \
+         WHERE id=$2 AND conversation_id=$3 AND claimed_by_device_id=$1 AND processed_at IS NULL"
+    ).bind(device_id).bind(event_id).bind(conversation_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if updated.rows_affected() != 1 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Le retrait cryptographique n'est plus réservé à cet appareil."));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn update_conversation_metadata(State(state): State<MessagingState>, Path(conversation_id): Path<Uuid>, headers: HeaderMap, Json(input): Json<MetadataRequest>) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
     let (user_id, _, device_id) = current_account(&state, &headers).await?;
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_member(&state, user_id, conversation_id).await?;
     require_device(&state, user_id, device_id, &headers).await?;
+    if group_member_removal_pending(&state, conversation_id).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant toute modification."));
+    }
     let role: String = sqlx::query_scalar("SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL")
         .bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if role != "owner" {
@@ -986,7 +1095,7 @@ async fn list_messages(State(state): State<MessagingState>, Path(conversation_id
     require_device(&state, user_id, device_id, &headers).await?;
     require_member(&state,user_id,conversation_id).await?;
     let rows = sqlx::query(
-        "WITH page AS (SELECT pm.id FROM encrypted_messages pm WHERE pm.conversation_id=$1 AND ($2::uuid IS NULL OR (pm.created_at,pm.id)<(SELECT bm.created_at,bm.id FROM encrypted_messages bm WHERE bm.id=$2 AND bm.conversation_id=$1)) ORDER BY pm.created_at DESC,pm.id DESC LIMIT $4), targeted AS (SELECT tm.id FROM encrypted_messages tm WHERE tm.conversation_id=$1 AND tm.recipient_device_id=$3), selected AS (SELECT id FROM page UNION SELECT id FROM targeted) SELECT m.id,m.sender_user_id,m.sender_device_id,m.protocol_version,m.envelope,m.reply_to_message_id,m.recipient_device_id,m.created_at::text AS created_at,m.edited_at::text AS edited_at,m.deleted_at IS NOT NULL AS deleted,COALESCE(array_agg(ma.attachment_id) FILTER (WHERE ma.attachment_id IS NOT NULL),ARRAY[]::uuid[]) AS attachment_ids FROM encrypted_messages m LEFT JOIN message_attachments ma ON ma.message_id=m.id WHERE m.id IN (SELECT id FROM selected) GROUP BY m.id ORDER BY m.created_at DESC,m.id DESC"
+        "WITH page AS (SELECT pm.id FROM encrypted_messages pm WHERE pm.conversation_id=$1 AND ($2::uuid IS NULL OR (pm.created_at,pm.id)<(SELECT bm.created_at,bm.id FROM encrypted_messages bm WHERE bm.id=$2 AND bm.conversation_id=$1)) ORDER BY pm.created_at DESC,pm.id DESC LIMIT $4), targeted AS (SELECT tm.id FROM encrypted_messages tm WHERE tm.conversation_id=$1 AND tm.recipient_device_id=$3), commits AS (SELECT cm.id FROM encrypted_messages cm WHERE cm.conversation_id=$1 AND substring(cm.envelope FROM 1 FOR 5)=decode('4c574b3102','hex')), selected AS (SELECT id FROM page UNION SELECT id FROM targeted UNION SELECT id FROM commits) SELECT m.id,m.sender_user_id,m.sender_device_id,m.protocol_version,m.envelope,m.reply_to_message_id,m.recipient_device_id,m.created_at::text AS created_at,m.edited_at::text AS edited_at,m.deleted_at IS NOT NULL AS deleted,COALESCE(array_agg(ma.attachment_id) FILTER (WHERE ma.attachment_id IS NOT NULL),ARRAY[]::uuid[]) AS attachment_ids FROM encrypted_messages m LEFT JOIN message_attachments ma ON ma.message_id=m.id WHERE m.id IN (SELECT id FROM selected) GROUP BY m.id ORDER BY m.created_at DESC,m.id DESC"
     ).bind(conversation_id).bind(query.before).bind(device_id).bind(MESSAGE_PAGE_SIZE).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
     let mut messages=Vec::with_capacity(rows.len());
     for row in rows {
@@ -1020,6 +1129,16 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     require_device(&state,user_id,input.device_id,&headers).await?;
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
+    let pending_member_removal = group_member_removal_pending(&state, conversation_id).await?;
+    if pending_member_removal {
+        let claimed_by_this_device: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE id=$3 AND conversation_id=$1 AND processed_at IS NULL AND claimed_by_device_id=$2 AND claim_expires_at>NOW())"
+        ).bind(conversation_id).bind(input.device_id).bind(input.id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+        let is_commit = envelope.get(..5) == Some(&[0x4c, 0x57, 0x4b, 0x31, 0x02][..]);
+        if !claimed_by_this_device || !is_commit {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant tout nouvel envoi."));
+        }
+    }
     if let Some(target_device_id) = input.recipient_device_id {
         if envelope.get(..5) != Some(&[0x4c, 0x57, 0x4b, 0x31, 0x03][..]) {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une invitation d’appareil doit contenir un Welcome MLS."));
@@ -1074,6 +1193,12 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
     let (user_id, _, device_id) = current_account(&state, &headers).await?;
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant de modifier un message."))?;
     require_device(&state, user_id, device_id, &headers).await?;
+    let edit_conversation: Option<Uuid> = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=$1").bind(message_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if let Some(conversation_id) = edit_conversation {
+        if group_member_removal_pending(&state, conversation_id).await? {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant toute modification."));
+        }
+    }
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id<>$2 AND cm.left_at IS NULL JOIN user_blocks b ON (b.blocker_user_id=$2 AND b.blocked_user_id=cm.user_id) OR (b.blocked_user_id=$2 AND b.blocker_user_id=cm.user_id) WHERE m.id=$1)")
@@ -1151,6 +1276,12 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     require_device(&state,user_id,input.device_id,&headers).await?;
+    let reaction_conversation: Option<Uuid> = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=$1").bind(message_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if let Some(conversation_id) = reaction_conversation {
+        if group_member_removal_pending(&state, conversation_id).await? {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant toute réaction."));
+        }
+    }
     let envelope=decode_envelope(&input.envelope,MAX_REACTION_ENVELOPE)?;
     let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND cm.user_id=$2 AND cm.left_at IS NULL)")
         .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;

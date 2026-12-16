@@ -167,6 +167,13 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       await persist();
       return new Uint8Array(commit);
     },
+    hasPendingCommit(conversationId) {
+      return state.has_pending_commit(uuidBytes(conversationId));
+    },
+    async clearPendingCommit(conversationId) {
+      state.clear_pending_commit(uuidBytes(conversationId));
+      await persist();
+    },
     async mergePendingCommit(conversationId) {
       state.merge_pending_commit(uuidBytes(conversationId));
       await persist();

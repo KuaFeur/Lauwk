@@ -72,9 +72,10 @@ This roadmap tracks the staged Rust delivery plan. Items are not complete merely
 - [ ] Complete independent review and production hardening of the experimental MLS client and encrypted local storage.
 - [ ] Complete real-time delivery and notifications (the current inbox/history uses polling).
 - [ ] Implement authenticated QR-based device pairing, key verification/transparency and secure recovery.
-- [ ] Complete group member removal, revocation and every rekey/recovery edge case.
+- [x] Integrate the first MLS member-removal/rekey workflow for account deletion and device revocation, with server-side send gating and recoverable pending commits.
+- [ ] Complete adversarial testing of multi-device races, offline commit delivery, revocation and every rekey/recovery edge case.
 - [ ] Add message abuse quotas and per-network/IP controls.
-- [ ] Expand automated security, fuzz, abuse and cross-account isolation tests beyond the current CI smoke suite.
+- [ ] Expand automated security, fuzz, abuse, offline MLS commit recovery and cross-account isolation tests beyond the current CI smoke suite.
 - [ ] Define web stability criteria and meet them.
 - [ ] Run an external penetration test.
 - [ ] Resolve critical/high findings before public launch.

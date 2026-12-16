@@ -222,6 +222,10 @@ jobs:
           test "$status" = "200"
           jq -e --arg group "$group_id" '.conversation_id == $group' "$RUNNER_TEMP/group-accepted.json"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth2" | jq -e --arg group "$group_id" 'any(.[]; .id == $group and .kind == "group" and (.members | length == 2))'
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/devices/self" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}')"
+          test "$status" = "204"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/devices/self" --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data '{}')"
+          test "$status" = "204"
           delete_payload="$(jq -cn --arg password "$password" '{password:$password}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/delete-account.json" --write-out '%{http_code}' --request DELETE http://127.0.0.1:6410/api/auth/account --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$delete_payload")"
           echo "account deletion HTTP status: $status; response: $(cat "$RUNNER_TEMP/delete-account.json")"
@@ -229,6 +233,27 @@ jobs:
           token3="$(register_account "$user2" recreated)"
           test -n "$token3"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth1" | jq -e --arg group "$group_id" 'any(.[]; .id == $group and .kind == "group" and (.members | length == 1))'
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth1" | jq -e --arg conversation "$conversation" 'any(.[]; .id == $conversation and any(.members[]; .username == "Utilisateur inconnu"))'
+          removals="$(curl --fail --silent --show-error --request POST "http://127.0.0.1:6410/api/conversations/$group_id/member-removals/claim" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}')"
+          jq -e --arg device "$device2" 'length == 1 and .[0].removed_device_id == $device' <<< "$removals"
+          removal_id="$(jq -r '.[0].id' <<< "$removals")"
+          application_envelope="$(printf 'LWK1\001application-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          payload="$(jq -cn --arg id "$(uuidgen | tr '[:upper:]' '[:lower:]')" --arg device "$device_id" --arg envelope "$application_envelope" '{id:$id,device_id:$device,protocol_version:1,envelope:$envelope,reply_to_message_id:null,attachment_ids:[]}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/messages" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "409"
+          commit_envelope="$(printf 'LWK1\002commit-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          payload="$(jq -cn --arg id "$removal_id" --arg device "$device_id" --arg envelope "$commit_envelope" '{id:$id,device_id:$device,protocol_version:1,envelope:$envelope,reply_to_message_id:null,attachment_ids:[]}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/messages" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          test "$status" = "201"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/member-removals/$removal_id/complete" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}')"
+          test "$status" = "204"
+          for _ in $(seq 1 55); do
+            page_message_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+            payload="$(jq -cn --arg id "$page_message_id" --arg device "$device_id" --arg envelope "$application_envelope" '{id:$id,device_id:$device,protocol_version:1,envelope:$envelope,reply_to_message_id:null,attachment_ids:[]}')"
+            status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/messages" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+            test "$status" = "201"
+          done
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$group_id/messages" --header "$auth1" | jq -e --arg id "$removal_id" 'any(.[]; .id == $id)'
           direct_status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct-again.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$(jq -cn --arg username "$user2" '{username:$username}')")"
           echo "direct recreation HTTP status: $direct_status; response: $(cat "$RUNNER_TEMP/direct-again.json")"
           test "$direct_status" = "201" || test "$direct_status" = "200"

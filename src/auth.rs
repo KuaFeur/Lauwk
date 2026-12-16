@@ -523,6 +523,13 @@ async fn delete_account(
     ).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("UPDATE conversation_members SET left_at=COALESCE(left_at,NOW()) WHERE user_id=$1")
         .bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query(
+        "INSERT INTO group_member_removal_events(id,conversation_id,removed_user_id,removed_device_id) \
+         SELECT gen_random_uuid(),cd.conversation_id,cd.user_id,cd.device_id \
+         FROM conversation_devices cd JOIN conversations c ON c.id=cd.conversation_id \
+         WHERE cd.user_id=$1 AND c.kind IN ('direct','group') \
+         ON CONFLICT(conversation_id,removed_device_id) DO NOTHING"
+    ).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_devices WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1)")
         .bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_device_join_locks WHERE locked_by_device_id IN (SELECT id FROM devices WHERE user_id=$1)")
