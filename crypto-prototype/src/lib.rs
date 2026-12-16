@@ -1,5 +1,5 @@
-//! Isolated feasibility tests for the draft full-post-quantum MLS ciphersuite.
-//! This crate is not linked into the Lauwk server or web client.
+//! Browser-facing WebAssembly runtime and native feasibility tests for the draft
+//! post-quantum MLS ciphersuite. The server never handles private MLS state.
 
 pub mod snapshot;
 
