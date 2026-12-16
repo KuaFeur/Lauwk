@@ -526,7 +526,7 @@
         ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
       ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
       let hasGroup = await processConversationEvents(conversation, events);
-      if (!hasGroup && messages.length === 0) {
+      if (messages.length === 0) {
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
         if (ownMembership?.role === "owner") {
           $("#crypto-status").hidden = false;
@@ -544,7 +544,7 @@
           hasGroup = await processConversationEvents(conversation, events);
         }
       }
-      if (!hasGroup) {
+      if (!groupReady) {
         $("#crypto-status").hidden = false;
         $("#crypto-status").textContent = "En attente d’une invitation chiffrée depuis un appareil déjà membre de cette conversation.";
       } else {
@@ -575,9 +575,10 @@
         } catch {}
       }
       renderMessageList(conversation, messages);
-      input.disabled = !hasGroup;
-      send.disabled = !hasGroup;
-      $("#attach-button").disabled = !hasGroup;
+      const groupReady = hasGroup && messages.length > 0;
+      input.disabled = !groupReady;
+      send.disabled = !groupReady;
+      $("#attach-button").disabled = !groupReady;
     } catch (error) {
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Impossible de charger cette conversation : " + error.message;
