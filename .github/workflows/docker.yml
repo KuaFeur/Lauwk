@@ -177,6 +177,7 @@ jobs:
           bundle="$(printf 'public-device-bundle-fixture' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
           payload="$(jq -cn --arg id "$device_id" --arg bundle "$bundle" '{id:$id,label:"CI device",protocol_version:1,bundle:$bundle}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/device.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/devices --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+          echo "device creation HTTP status: $status; response: $(cat "$RUNNER_TEMP/device.json")"
           test "$status" = "201"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth2")"
           test "$status" = "403"
