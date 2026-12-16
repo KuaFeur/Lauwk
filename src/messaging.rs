@@ -342,6 +342,14 @@ struct UploadStatus {
 }
 
 #[derive(Serialize)]
+struct GroupMemberRemoval {
+    id: Uuid,
+    removed_user_id: Uuid,
+    removed_device_id: Uuid,
+    created_at: String,
+}
+
+#[derive(Serialize)]
 struct UploadCompleted {
     attachment_id: Uuid,
     size_bytes: i64,
@@ -361,6 +369,8 @@ pub fn router(state: MessagingState) -> Router {
         .route("/conversations/direct", post(create_direct))
         .route("/conversations/group", post(create_group))
         .route("/conversations/{id}/invites", post(create_group_invitation))
+        .route("/conversations/{id}/member-removals/claim", post(claim_group_member_removals).delete(release_group_member_removals))
+        .route("/conversations/{id}/member-removals/{event_id}/complete", post(complete_group_member_removal))
         .route("/group-invitations/{id}/accept", post(accept_group_invitation))
         .route("/group-invitations/{id}/decline", post(decline_group_invitation))
         .route("/conversations/{id}/metadata", patch(update_conversation_metadata))
@@ -745,6 +755,93 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
     }
     tx.commit().await.map_err(|_| ApiError::internal())?;
     conversation_response(&state, id, StatusCode::CREATED).await
+}
+
+async fn require_group_owner(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT cm.role FROM conversation_members cm JOIN conversations c ON c.id=cm.conversation_id \
+         WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND cm.left_at IS NULL AND c.kind='group'"
+    ).bind(conversation_id).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?;
+    match role.as_deref() {
+        Some("owner") => Ok(()),
+        Some(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire du groupe peut effectuer le renouvellement cryptographique.")),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, "Groupe introuvable.")),
+    }
+}
+
+async fn claim_group_member_removals(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<GroupMemberRemoval>>, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let (_, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_group_owner(&state, user_id, conversation_id).await?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let rows = sqlx::query(
+        "WITH picked AS ( \
+             SELECT id FROM group_member_removal_events \
+             WHERE conversation_id=$1 AND processed_at IS NULL \
+               AND (claim_expires_at IS NULL OR claim_expires_at<=NOW() OR claimed_by_device_id=$2) \
+             ORDER BY created_at,id LIMIT 20 FOR UPDATE SKIP LOCKED \
+         ) \
+         UPDATE group_member_removal_events e \
+         SET claimed_by_device_id=$2,claim_expires_at=NOW()+INTERVAL '2 minutes' \
+         FROM picked WHERE e.id=picked.id \
+         RETURNING e.id,e.removed_user_id,e.removed_device_id,e.created_at::text AS created_at"
+    ).bind(conversation_id).bind(device_id).fetch_all(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    let removals = rows.into_iter().map(|row| Ok(GroupMemberRemoval {
+        id: row.try_get("id").map_err(|_| ApiError::internal())?,
+        removed_user_id: row.try_get("removed_user_id").map_err(|_| ApiError::internal())?,
+        removed_device_id: row.try_get("removed_device_id").map_err(|_| ApiError::internal())?,
+        created_at: row.try_get("created_at").map_err(|_| ApiError::internal())?,
+    })).collect::<Result<Vec<_>, ApiError>>()?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(Json(removals))
+}
+
+async fn release_group_member_removals(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let (_, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_group_owner(&state, user_id, conversation_id).await?;
+    sqlx::query(
+        "UPDATE group_member_removal_events SET claimed_by_device_id=NULL,claim_expires_at=NULL \
+         WHERE conversation_id=$1 AND claimed_by_device_id=$2 AND processed_at IS NULL"
+    ).bind(conversation_id).bind(device_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn complete_group_member_removal(
+    State(state): State<MessagingState>,
+    Path((conversation_id, event_id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let (_, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_group_owner(&state, user_id, conversation_id).await?;
+    let updated = sqlx::query(
+        "UPDATE group_member_removal_events SET processed_at=NOW(),processed_by_device_id=$1, \
+         claimed_by_device_id=NULL,claim_expires_at=NULL \
+         WHERE id=$2 AND conversation_id=$3 AND claimed_by_device_id=$1 AND processed_at IS NULL"
+    ).bind(device_id).bind(event_id).bind(conversation_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if updated.rows_affected() != 1 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Le retrait cryptographique n'est plus réservé à cet appareil."));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn update_conversation_metadata(State(state): State<MessagingState>, Path(conversation_id): Path<Uuid>, headers: HeaderMap, Json(input): Json<MetadataRequest>) -> Result<StatusCode, ApiError> {
