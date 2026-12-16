@@ -143,7 +143,7 @@
         $("#crypto-status").hidden = true;
         await loadConversations();
       } else {
-        $("#crypto-status").textContent = "Le chiffrement local doit être déverrouillé pour accéder aux discussions.";
+        $("#crypto-status").textContent = "Impossible de préparer cet appareil pour vos discussions.";
         conversations = [];
         renderConversationList();
       }
@@ -949,7 +949,7 @@
     let uploadId = null;
     let messageSent = false;
     try {
-      if (!client.hasGroup(conversation.id)) throw new Error("Le chiffrement de cette conversation n’est pas encore initialisé.");
+      if (!client.hasGroup(conversation.id)) throw new Error("Cette conversation n’est pas encore prête sur cet appareil.");
       const config = await request("/api/attachments/config");
       if (!file.size || file.size > config.max_file_bytes) {
         throw new Error("Le fichier doit peser au maximum 500 Mo.");
