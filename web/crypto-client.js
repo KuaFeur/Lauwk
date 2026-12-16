@@ -60,7 +60,7 @@ async function registerDevice(request, state, accountId, deviceId, identity) {
   const keyPackage = state.create_key_package(identity);
   const signaturePublicKey = state.signature_public_key();
   const snapshot = state.export_snapshot();
-  await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity);
+  await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity, processed);
   await request("/api/devices", {
     method: "POST",
     body: JSON.stringify({
@@ -112,7 +112,7 @@ export async function initializeCrypto(accountId, request) {
     }
     const identity = localState.identity;
     const signaturePublicKey = localState.signaturePublicKey;
-    return createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase });
+    return createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase, processedMessages: localState.processedMessages });
   }
 
   deviceId = createDeviceId();
@@ -121,11 +121,12 @@ export async function initializeCrypto(accountId, request) {
   const context = new TextEncoder().encode(accountId + "/" + deviceId);
   const state = new LauwkCryptoState(passphrase, context, null, null, null);
   const keys = await registerDevice(request, state, accountId, deviceId, identity);
-  return createCryptoFacade({ state, accountId, deviceId, ...keys, request, passphrase });
+  return createCryptoFacade({ state, accountId, deviceId, ...keys, request, passphrase, processedMessages: {} });
 }
 
-function createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase }) {
+function createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase, processedMessages = {} }) {
   const vaultPromise = createLocalMessageVault(accountId, deviceId, passphrase);
+  const processed = structuredClone(processedMessages || {});
   async function persist() {
     const snapshot = state.export_snapshot();
     await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity);
@@ -133,6 +134,15 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
 
   return {
     deviceId,
+    isProcessed(conversationId, messageKey) {
+      return (processed[conversationId] || []).includes(messageKey);
+    },
+    async markProcessed(conversationId, messageKey) {
+      const entries = processed[conversationId] || (processed[conversationId] = []);
+      if (!entries.includes(messageKey)) entries.push(messageKey);
+      if (entries.length > 5000) entries.splice(0, entries.length - 5000);
+      await persist();
+    },
     hasGroup(conversationId) {
       return state.has_group(uuidBytes(conversationId));
     },
@@ -153,8 +163,12 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       state.merge_pending_commit(uuidBytes(conversationId));
       await persist();
     },
-    async processWelcome(welcome) {
+    async processWelcome(welcome, conversationId, messageKey) {
       const groupId = state.process_welcome(new Uint8Array(welcome));
+      if (conversationId && messageKey) {
+        const entries = processed[conversationId] || (processed[conversationId] = []);
+        if (!entries.includes(messageKey)) entries.push(messageKey);
+      }
       await persist();
       return new Uint8Array(groupId);
     },
@@ -164,10 +178,14 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       await persist();
       return new Uint8Array(encrypted);
     },
-    async processMessage(conversationId, envelope, messageId) {
+    async processMessage(conversationId, envelope, messageId, messageKey) {
       const plaintext = await state.process_message(uuidBytes(conversationId), new Uint8Array(envelope));
       const bytes = new Uint8Array(plaintext);
       if (bytes.length && messageId) await (await vaultPromise).save(messageId, new TextDecoder().decode(bytes));
+      if (messageKey) {
+        const entries = processed[conversationId] || (processed[conversationId] = []);
+        if (!entries.includes(messageKey)) entries.push(messageKey);
+      }
       await persist();
       return bytes;
     },
