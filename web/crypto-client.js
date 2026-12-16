@@ -164,13 +164,19 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       await persist();
     },
     async processWelcome(welcome, conversationId, messageKey) {
-      const groupId = state.process_welcome(new Uint8Array(welcome));
+      const groupId = new Uint8Array(state.process_welcome(new Uint8Array(welcome)));
+      if (conversationId) {
+        const expectedGroupId = uuidBytes(conversationId);
+        if (groupId.length !== expectedGroupId.length || !groupId.every((byte, index) => byte === expectedGroupId[index])) {
+          throw new Error("L’invitation MLS ne correspond pas à cette conversation.");
+        }
+      }
       if (conversationId && messageKey) {
         const entries = processed[conversationId] || (processed[conversationId] = []);
         if (!entries.includes(messageKey)) entries.push(messageKey);
       }
       await persist();
-      return new Uint8Array(groupId);
+      return groupId;
     },
     async encryptMessage(conversationId, plaintext, messageId) {
       const encrypted = state.encrypt_message(uuidBytes(conversationId), new Uint8Array(plaintext));
