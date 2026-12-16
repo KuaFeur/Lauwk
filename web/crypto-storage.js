@@ -157,16 +157,21 @@ export async function saveEncryptedSnapshot(accountId, deviceId, snapshot, signa
 export async function deleteEncryptedSnapshot(accountId, deviceId) {
   const key = storageKey(accountId, deviceId);
   const database = await openDatabase();
-  const transaction = createTransaction(database, "readwrite");
+  const transaction = database.transaction([STORE_NAME, MESSAGE_STORE, VAULT_STORE], "readwrite");
   const done = transactionResult(transaction);
   transaction.objectStore(STORE_NAME).delete(key);
+  transaction.objectStore(VAULT_STORE).delete(key);
+  const messages = transaction.objectStore(MESSAGE_STORE);
+  const cursorRequest = messages.openCursor();
+  cursorRequest.onsuccess = () => {
+    const cursor = cursorRequest.result;
+    if (!cursor) return;
+    if (typeof cursor.key === "string" && cursor.key.startsWith(key + ":")) cursor.delete();
+    cursor.continue();
+  };
   await done;
 }
 
-/**
- * Derive a local AES-GCM vault key from the device unlock phrase.
- * Message plaintext is encrypted before it is written to IndexedDB.
- */
 export async function createLocalMessageVault(accountId, deviceId, passphrase) {
   const key = storageKey(accountId, deviceId);
   if (typeof passphrase !== "string" || new TextEncoder().encode(passphrase).length < 16) {
