@@ -491,6 +491,8 @@ async fn delete_account(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
+    sqlx::query("UPDATE calls SET status='ended',ended_at=COALESCE(ended_at,NOW()) WHERE (caller_user_id=$1 OR callee_user_id=$1) AND status IN ('ringing','active')").bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM call_signals WHERE sender_user_id=$1 OR target_user_id=$1").bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM passkeys WHERE user_id=$1").bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM passkey_challenges WHERE user_id=$1").bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM user_blocks WHERE blocker_user_id=$1 OR blocked_user_id=$1")
