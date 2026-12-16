@@ -166,7 +166,32 @@ impl LauwkCryptoState {
             .map_err(|error| JsValue::from_str(&format!("encode MLS result: {error}")))
     }
 
-    /// Merge a previously sent add-member commit after the delivery service accepted it.
+    /// Remove one MLS device by its authenticated BasicCredential identity.
+    /// Persist the pending commit snapshot, deliver the Commit to every remaining member,
+    /// then call merge_pending_commit only after the delivery service accepts it.
+    pub fn remove_member(&self, conversation_id: Vec<u8>, expected_identity: Vec<u8>) -> Result<Vec<u8>, JsValue> {
+        if expected_identity.is_empty() || expected_identity.len() > 256 {
+            return Err(JsValue::from_str("invalid MLS member identity"));
+        }
+        let group_id = checked_group_id(&conversation_id)?;
+        let mut group = MlsGroup::load(self.provider.storage(), &group_id)
+            .map_err(|error| JsValue::from_str(&format!("load MLS group: {error:?}")))?
+            .ok_or_else(|| JsValue::from_str("MLS group not found"))?;
+        let own_index = group.own_leaf_index();
+        let target_index = group.members().find_map(|member| {
+            if member.index == own_index || member.credential.credential_type() != CredentialType::Basic {
+                return None;
+            }
+            let identity = VLBytes::tls_deserialize_exact_bytes(member.credential.serialized_content()).ok()?;
+            (identity.as_slice() == expected_identity.as_slice()).then_some(member.index)
+        }).ok_or_else(|| JsValue::from_str("MLS member identity was not found in this group"))?;
+        let signer = self.signer()?;
+        let (commit, _welcome, _group_info) = group.remove_members(&self.provider, &signer, &[target_index])
+            .map_err(|error| JsValue::from_str(&format!("remove MLS member: {error:?}")))?;
+        commit.to_bytes().map_err(|error| JsValue::from_str(&format!("remove commit encoding: {error:?}")))
+    }
+
+    /// Merge a previously sent add/remove-member commit after the delivery service accepted it.
     pub fn merge_pending_commit(&self, conversation_id: Vec<u8>) -> Result<(), JsValue> {
         let group_id = checked_group_id(&conversation_id)?;
         let mut group = MlsGroup::load(self.provider.storage(), &group_id)
