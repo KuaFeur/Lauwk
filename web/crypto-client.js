@@ -189,6 +189,7 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       });
     },
     encodeEnvelope: base64UrlEncode,
+    decodeBundle: decodeBase64Url,
     wrapEnvelope,
     unwrapEnvelope,
   };
