@@ -161,6 +161,7 @@ pub fn router(state: AuthState) -> Router {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        .route("/account", delete(delete_account))
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
         .with_state(state)
 }
@@ -354,6 +355,102 @@ async fn logout(State(state): State<AuthState>, headers: HeaderMap) -> Result<Re
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteAccountRequest {
+    password: String,
+}
+
+async fn delete_account(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+    Json(input): Json<DeleteAccountRequest>,
+) -> Result<Response, ApiError> {
+    require_same_origin(&state, &headers)?;
+    if input.password.is_empty() || input.password.len() > PASSWORD_MAX_BYTES {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect."));
+    }
+    let token = session_cookie(&headers).ok_or(ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "Authentification requise.",
+    ))?;
+    let token_hash = hash_session_token(token);
+    let row = sqlx::query(
+        "SELECT u.id, u.password_hash FROM sessions s JOIN users u ON u.id=s.user_id \
+         WHERE s.token_hash=$1 AND s.expires_at>NOW() AND u.disabled_at IS NULL FOR UPDATE OF u",
+    )
+    .bind(&token_hash)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Session invalide ou expirée."))?;
+    let user_id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
+    let password_hash: String = row.try_get("password_hash").map_err(|_| ApiError::internal())?;
+    let permit = state.hash_slots.clone().try_acquire_owned().map_err(|_| {
+        ApiError::new(StatusCode::TOO_MANY_REQUESTS, "Service momentanément occupé.")
+            .with_retry_after(2)
+    })?;
+    let password = input.password;
+    let valid = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        verify_password(&password, &password_hash)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if !valid {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect."));
+    }
+
+    let tombstone = format!("deleted_{}", &user_id.simple().to_string()[..16]);
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let changed = sqlx::query(
+        "UPDATE users SET username=$1, password_hash=$2, disabled_at=NOW() \
+         WHERE id=$3 AND disabled_at IS NULL",
+    )
+    .bind(tombstone)
+    .bind(state.dummy_password_hash.as_ref())
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if changed.rows_affected() != 1 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Ce compte a déjà été supprimé."));
+    }
+    sqlx::query("DELETE FROM sessions WHERE user_id=$1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    sqlx::query("UPDATE devices SET revoked_at=COALESCE(revoked_at,NOW()) WHERE user_id=$1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM device_key_bundles WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1)")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM user_blocks WHERE blocker_user_id=$1 OR blocked_user_id=$1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let mut cookie = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+    if state.secure_cookie {
+        cookie.push_str("; Secure");
+    }
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(|_| ApiError::internal())?,
+    );
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
 }
 
