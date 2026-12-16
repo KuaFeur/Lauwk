@@ -26,6 +26,8 @@
   let callSignalTimer = null;
   let incomingCallTimer = null;
   let messagePollTimer = null;
+  let conversationPollTimer = null;
+  let refreshingConversations = false;
   let loadingMessages = false;
   let replyTarget = null;
   let reactionsByMessage = new Map();
@@ -114,6 +116,8 @@
     }
     if (incomingCallTimer) clearInterval(incomingCallTimer);
     incomingCallTimer = setInterval(pollIncomingCalls, 2500);
+    if (conversationPollTimer) clearInterval(conversationPollTimer);
+    conversationPollTimer = setInterval(refreshConversationList, 5000);
   }
 
   async function submitAuth(form, path) {
@@ -242,6 +246,25 @@
         if (description) description.textContent =
           "Initialisez d’abord les clés de cet appareil pour accéder à vos échanges. " + error.message;
       }
+    }
+  }
+
+  async function refreshConversationList() {
+    if (refreshingConversations || !cryptoClient) return;
+    refreshingConversations = true;
+    try {
+      const previousNames = new Map(conversations.map(item => [item.id, item.name]));
+      const latest = await request("/api/conversations");
+      conversations = latest.map(item => ({ ...item, name: item.name || previousNames.get(item.id) }));
+      if (selectedConversation) {
+        const refreshed = conversations.find(item => item.id === selectedConversation.id);
+        if (refreshed) selectedConversation = refreshed;
+      }
+      renderConversationList();
+    } catch {
+      // A transient poll failure must not clear the locally rendered inbox.
+    } finally {
+      refreshingConversations = false;
     }
   }
 
