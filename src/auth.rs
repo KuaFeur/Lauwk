@@ -894,7 +894,7 @@ async fn disable_totp(State(state): State<AuthState>, headers: HeaderMap, Json(i
 }
 
 async fn authenticated_user(state: &AuthState, headers: &HeaderMap) -> Result<Uuid, ApiError> {
-    let token = session_cookie(headers).ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
+    let token = session_cookie(headers, state).ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
     let token_hash = hash_session_token(token);
     sqlx::query_scalar(
         "SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND u.disabled_at IS NULL"
