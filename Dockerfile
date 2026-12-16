@@ -1,11 +1,21 @@
 # syntax=docker/dockerfile:1
 
+FROM rust:1-bookworm AS wasm-builder
+WORKDIR /build
+COPY crypto-prototype ./crypto-prototype
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install wasm-pack --locked \
+    && mkdir -p web/crypto-pkg \
+    && cd crypto-prototype \
+    && wasm-pack build --target web --out-dir ../web/crypto-pkg --out-name lauwk_crypto_prototype --release
+
 FROM rust:1-bookworm AS app-builder
 WORKDIR /build
 COPY Cargo.toml ./
 COPY migrations ./migrations
 COPY src ./src
 COPY web ./web
+COPY --from=wasm-builder /build/web/crypto-pkg ./web/crypto-pkg
 COPY assets ./assets
 RUN cargo build --release
 
