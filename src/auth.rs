@@ -810,9 +810,9 @@ async fn finish_passkey_authentication(State(state): State<AuthState>, headers: 
         ).map_err(|_| ApiError::internal())?;
         let login_challenge_id = state_json.get("login_challenge_id").and_then(serde_json::Value::as_str)
             .and_then(|value| Uuid::parse_str(value).ok()).ok_or(ApiError::internal())?;
-        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM passkey_challenges WHERE id=$1 AND user_id=$2 AND kind='login_totp' AND expires_at>NOW())")
-            .bind(login_challenge_id).bind(user_id).fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
-        if !valid { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "La demande de connexion a expiré. Recommencez.")); }
+        let valid = sqlx::query("SELECT id FROM passkey_challenges WHERE id=$1 AND user_id=$2 AND kind='login_totp' AND expires_at>NOW() FOR UPDATE")
+            .bind(login_challenge_id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?;
+        if valid.is_none() { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "La demande de connexion a expiré. Recommencez.")); }
         (authentication, Some(login_challenge_id))
     } else {
         (serde_json::from_value(state_json).map_err(|_| ApiError::internal())?, None)
