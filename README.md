@@ -74,4 +74,4 @@ Lauwk is distributed under the MIT License. See [LICENSE](LICENSE).
 
 ## Security status
 
-Lauwk is not a production messaging service. The current API is transport groundwork only. No end-to-end encryption, post-quantum security or independent security audit is claimed until the complete client protocol and implementation have been implemented, tested and reviewed.
+Lauwk is not yet a production messaging service. The browser client includes an experimental MLS-based end-to-end encryption implementation using a draft post-quantum ciphersuite, but this exact integration has not received an independent cryptographic audit. Do not treat it as certified post-quantum security or deploy it for high-risk communications. Production claims require interoperability, recovery, key verification, crash/replay testing, abuse controls and independent security review.
