@@ -321,7 +321,7 @@
       await prepareCallPeer(true);
       beginCallSignalPolling();
     } catch (error) {
-      await teardownCall(false);
+      await teardownCall(true);
       openSettingsDialog("Impossible de lancer l’appel", error.message);
     } finally { button.disabled = false; }
   }
@@ -361,7 +361,7 @@
   }
 
   async function teardownCall(notifyServer = true) {
-    const call = activeCall;
+    const call = activeCall || pendingIncomingCall;
     activeCall = null;
     pendingIncomingCall = null;
     if (callSignalTimer) clearInterval(callSignalTimer);
