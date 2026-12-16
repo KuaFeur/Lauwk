@@ -34,13 +34,16 @@ jobs:
           cargo fmt --manifest-path crypto-prototype/Cargo.toml
           cargo fmt --manifest-path crypto-prototype/Cargo.toml -- --check
           cargo test --manifest-path crypto-prototype/Cargo.toml
-      - name: Compile the post-quantum core for WebAssembly
+      - uses: jetli/wasm-pack-action@v0.4.0
+      - name: Compile and package the browser post-quantum MLS runtime
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --manifest-path crypto-prototype/Cargo.toml --target wasm32-unknown-unknown --lib
+          cd crypto-prototype && wasm-pack build --target web --out-dir ../web/crypto-pkg --out-name lauwk_crypto_prototype --release
       - name: Check browser JavaScript syntax
         run: |
           node --check web/app.js
           node --input-type=module --check < web/crypto-storage.js
+          node --input-type=module --check < web/crypto-client.js
       - name: Lint
         run: cargo clippy --all-targets --all-features -- -D warnings
