@@ -142,5 +142,47 @@ mod tests {
             }
             other => panic!("expected application message, got {other:?}"),
         }
+
+        let bob_index = bob_group.own_leaf_index();
+        let (remove_commit, _welcome, _group_info) = alice_group
+            .remove_members(&alice_provider, &alice_signer, &[bob_index])
+            .expect("remove Bob and rotate the MLS epoch");
+        let remove_bytes = remove_commit.to_bytes().expect("serialize removal commit");
+        alice_group
+            .merge_pending_commit(&alice_provider)
+            .expect("merge removal commit on Alice");
+
+        let incoming = MlsMessageIn::tls_deserialize_exact(remove_bytes)
+            .expect("deserialize removal commit");
+        let protocol_message = incoming
+            .try_into_protocol_message()
+            .expect("removal protocol message");
+        let processed = bob_group
+            .process_message(&bob_provider, protocol_message)
+            .expect("authenticate removal commit");
+        match processed.into_content() {
+            ProcessedMessageContent::StagedCommitMessage(commit) => {
+                bob_group
+                    .merge_staged_commit(&bob_provider, *commit)
+                    .expect("merge removal commit on Bob");
+            }
+            other => panic!("expected removal commit, got {other:?}"),
+        }
+        assert!(!bob_group.is_active(), "removed Bob must become inactive");
+
+        let future = alice_group
+            .create_message(&alice_provider, &alice_signer, b"post-removal secret")
+            .expect("encrypt in the new MLS epoch");
+        let incoming = MlsMessageIn::tls_deserialize_exact(
+            future.to_bytes().expect("serialize post-removal message"),
+        )
+        .expect("deserialize post-removal message");
+        let protocol_message = incoming
+            .try_into_protocol_message()
+            .expect("post-removal application protocol message");
+        assert!(
+            bob_group.process_message(&bob_provider, protocol_message).is_err(),
+            "a removed member must not decrypt messages from the new epoch"
+        );
     }
 }
