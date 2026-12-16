@@ -7,15 +7,15 @@
 **Website:** [https://lauwk.voxy-bot.xyz](https://lauwk.voxy-bot.xyz)
 
 - **/** — public landing page.
-- **/app** — pseudonym-based account registration and login; messaging interface is under development.
+- **/app** — pseudonym-based account, private discussions, invitation-only groups, calls and profile/security settings.
 
 Lauwk is an open-source, privacy-focused messaging project for private one-to-one conversations and invitation-only groups. It is not a public social network: there are no public feeds, channels or content discovery.
 
 ## Project status
 
-The public landing page, legal-information pages and pseudonym-only account/session API are implemented. The server-side private-messaging transport API now supports direct/group conversation creation, device registration/revocation, opaque message envelopes, edits, deletion tombstones, replies, opaque reactions and resumable attachment transfers up to 500 MB. These are server APIs only; the web messaging UI and client-side cryptographic protocol are not integrated yet.
+The web application includes pseudonym/password authentication, profile editing and avatar management, TOTP two-factor authentication, passkeys, connected-device management, account deletion, blocking, private discussions, invitation-based groups, message operations, encrypted attachments and WebRTC audio-call flows. Group members join only after accepting an invitation delivered as an encrypted card in a private direct conversation. The server stores opaque message envelopes and enforces conversation membership; it does not receive plaintext message content or client private keys.
 
-Lauwk aims for end-to-end encryption by default, post-quantum key establishment and post-compromise recovery. These are requirements, not current security claims. The server API cannot verify that client-supplied opaque bytes are actually encrypted.
+The browser client integrates an isolated OpenMLS post-quantum prototype using ML-KEM-1024 and ML-DSA-87. This cryptographic implementation is still undergoing integration and interoperability validation; do not treat the current build as independently audited or production-certified. The server cannot prove that arbitrary client-supplied opaque bytes are encrypted.
 
 The project is developed web-first; native and desktop clients are planned only after the web application is stable.
 
@@ -45,13 +45,13 @@ Persistent data defaults to `/home/container/.lauwk`. Keep that directory on a p
 | Route | Purpose | Status |
 | --- | --- | --- |
 | `/` | Public landing page | Available |
-| `/app` | Account registration and login | Available (messaging UI pending) |
+| `/app` | Private messaging application | Available; cryptographic integration remains under validation |
 | `/mentions-legales` | Legal notice | Provisional; publisher details must be completed |
 | `/confidentialite` | Privacy information | Provisional; must be finalized before service launch |
 | `/conditions` | Terms | Provisional; must be finalized before service launch |
 | `/healthz` | Container health check | Available |
 
-The messaging API is authenticated and checks conversation membership independently of the web route. Its current server implementation is not proof of end-to-end encryption.
+The messaging API is authenticated and checks conversation membership independently of the web route. Group invitations are not memberships: the invitee is added only after accepting the encrypted invitation card.
 
 ## Documentation
 
