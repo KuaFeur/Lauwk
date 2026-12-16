@@ -12,10 +12,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0,0&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/styles.css?v=20261215-6">
+<link rel="stylesheet" href="/assets/styles.css?v=20261216-1">
 <noscript>
 </noscript>
-<script src="/assets/motion.js?v=20261215-6" defer></script>
+<script src="/assets/motion.js?v=20261216-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Aller au contenu</a>
@@ -24,9 +24,9 @@
   <a class="br" href="/" aria-label="Lauwk, accueil"><img src="/assets/lauwk-logo.svg" alt="">lauwk</a>
   <button class="mb" type="button" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="menu"><span class="ms" aria-hidden="true">menu</span></button>
   <nav class="main-nav" id="menu" aria-label="Navigation principale">
-    <a href="#philosophie">Philosophie</a><a href="#conversations">Conversations</a><a href="#principes">Principes</a><a href="#open-source">Open source</a><a href="#etat">État du projet</a>
+    <a href="#philosophie">Philosophie</a><a href="#conversations">Conversations</a><a href="#principes">Principes</a><a href="#open-source">Open source</a>
   </nav>
-  <a class="btn hd-btn" href="https://github.com/KuaFeur/Lauwk" target="_blank" rel="noopener noreferrer">Code source <span class="ms" aria-hidden="true">north_east</span> <span class="sr">(s’ouvre dans un nouvel onglet)</span></a>
+  <a class="btn hd-btn" href="/app">Ouvrir dans le navigateur <span class="ms" aria-hidden="true">open_in_browser</span></a>
 </header>
 <main id="main-content" tabindex="-1">
 <section class="hero" id="top">
@@ -35,12 +35,13 @@
     <svg viewBox="0 0 200 200"><defs><path id="c" d="M100,100 m-86,0 a86,86 0 1,1 172,0 a86,86 0 1,1 -172,0"/></defs><text><textPath href="#c" textLength="536" lengthAdjust="spacing">PRIVÉ PAR CONCEPTION · SANS FIL PUBLIC · OPEN SOURCE · </textPath></text></svg>
     <img src="/assets/lauwk-logo.svg" alt="">
   </div>
-  <p class="lab st">En construction · pas encore ouvert au public</p>
+  
   <h1><span class="ln"><span>Entre</span></span><span class="ln"><span>nous<i class="dot">.</i></span></span></h1>
   <div class="hero-row">
     <p>Lauwk est une messagerie privée : des conversations à deux, des groupes fermés, et aucun fil public. Open source, sous licence MIT.</p>
     <div class="acts">
-      <a class="btn" href="https://github.com/KuaFeur/Lauwk" target="_blank" rel="noopener noreferrer">Lire le code <span class="ms" aria-hidden="true">north_east</span> <span class="sr">(s’ouvre dans un nouvel onglet)</span></a>
+      <a class="btn" href="/app">Ouvrir dans le navigateur <span class="ms" aria-hidden="true">open_in_browser</span></a>
+      <a class="btn g" href="https://github.com/KuaFeur/Lauwk" target="_blank" rel="noopener noreferrer">Code source <span class="ms" aria-hidden="true">north_east</span> <span class="sr">(s’ouvre dans un nouvel onglet)</span></a>
       <a class="btn g" href="#philosophie">Notre philosophie <span class="ms" aria-hidden="true">south</span></a>
     </div>
   </div>
@@ -83,7 +84,7 @@
           <div class="bb r" style="--d:2.8s"><b>Sam</b>Noté. On se retrouve jeudi.</div>
         </div>
         <div class="inp" aria-hidden="true"><span>Écrire un message</span><span class="ms">arrow_upward</span></div>
-        <p class="ph-f"><span class="ms" aria-hidden="true">draw</span>Maquette conceptuelle, pas l’application finale</p>
+        
       </div>
     </div>
   </div>
@@ -119,21 +120,7 @@
   </div>
 </section>
 
-<section class="sec" id="etat">
-  <div class="pr">
-    <div class="rv"><p class="lab">05 — État du projet</p><h2>Ce qui existe.<br><em>Ce qui reste à prouver.</em></h2></div>
-    <div class="rv">
-      <ul class="lg">
-        <li><span class="tg ok">Décidé</span><span>Rust pour le web et les futures applications. Le web d’abord.</span></li>
-        <li><span class="tg ok">Publié</span><span>Architecture logique, modèle de menace initial, exigences cryptographiques, politique de sécurité.</span></li>
-        <li><span class="tg">À venir</span><span>Choix et vérification du protocole cryptographique.</span></li>
-        <li><span class="tg">À venir</span><span>Revue indépendante du modèle de menace et de la cryptographie.</span></li>
-        <li><span class="tg">À venir</span><span>Ouverture de l’application de messagerie web, une fois les critères de stabilité et de sécurité atteints.</span></li>
-      </ul>
-      <p class="note">Lauwk n’est pas encore un service en production. Aucun chiffrement de bout en bout ni audit n’est revendiqué tant qu’ils ne sont pas implémentés, testés et examinés.</p>
-    </div>
-  </div>
-</section>
+
 
 <section class="sec cl" id="fin">
   <div class="cr rv" aria-hidden="true"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="96"/></svg><img src="/assets/lauwk-logo.svg" alt=""></div>
