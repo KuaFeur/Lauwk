@@ -286,7 +286,8 @@
   async function loadProfile() {
     try {
       const profile = await request("/api/auth/profile");
-      currentUser = { ...currentUser, username: profile.username, avatar: profile.avatar };
+      currentUser = { ...currentUser, username: profile.username, avatar: profile.avatar, two_factor_enabled: profile.two_factor_enabled };
+      $("#twofa-button span").textContent = profile.two_factor_enabled ? "Activée — gérer" : "Application OTP ou clé d’accès.";
       $("#profile-username").textContent = profile.username;
       $("#settings-username").textContent = profile.username;
       renderProfileAvatar(currentUser);
@@ -443,7 +444,80 @@
   $("#edit-profile-button").addEventListener("click", openProfileEditor);
   $("#edit-avatar-button").addEventListener("click", openProfileEditor);
   $("#passkey-button").addEventListener("click", () => openSettingsDialog("Clés d’accès", "La gestion des passkeys n’est pas encore intégrée. Aucune clé ne peut être créée depuis cette version."));
-  $("#twofa-button").addEventListener("click", () => openSettingsDialog("Authentification à deux facteurs", "La configuration OTP et la liaison d’une passkey comme second facteur ne sont pas encore disponibles."));
+  async function openTwoFactorDialog() {
+    $("#settings-dialog-title").textContent = "Authentification à deux facteurs";
+    const content = $("#settings-dialog-content");
+    content.replaceChildren();
+    settingsDialog.showModal();
+    const status = document.createElement("p");
+    status.textContent = "Chargement…";
+    content.append(status);
+    try {
+      const profile = await request("/api/auth/profile");
+      content.replaceChildren();
+      const form = document.createElement("form");
+      form.className = "setting-form";
+      const passwordLabel = document.createElement("label");
+      passwordLabel.textContent = "Mot de passe du compte";
+      const password = document.createElement("input");
+      password.type = "password";
+      password.autocomplete = "current-password";
+      password.required = true;
+      passwordLabel.append(password);
+      form.append(passwordLabel);
+      if (profile.two_factor_enabled) {
+        const codeLabel = document.createElement("label");
+        codeLabel.textContent = "Code à six chiffres de votre application";
+        const code = document.createElement("input");
+        code.inputMode = "numeric"; code.pattern = "[0-9]{6}"; code.maxLength = 6; code.required = true;
+        codeLabel.append(code);
+        const disable = document.createElement("button");
+        disable.type = "submit"; disable.className = "danger-button"; disable.textContent = "Désactiver la double authentification";
+        form.append(codeLabel, disable);
+        form.addEventListener("submit", async event => {
+          event.preventDefault(); disable.disabled = true;
+          try {
+            await request("/api/auth/2fa/totp/disable", { method: "POST", body: JSON.stringify({ password: password.value, code: code.value }) });
+            $("#twofa-button span").textContent = "Application OTP ou clé d’accès.";
+            status.textContent = "Double authentification désactivée.";
+            form.remove();
+          } catch (error) { status.textContent = error.message; disable.disabled = false; }
+        });
+      } else {
+        const setup = document.createElement("button");
+        setup.type = "button"; setup.className = "primary-button"; setup.textContent = "Générer une clé OTP";
+        const secret = document.createElement("input"); secret.readOnly = true; secret.hidden = true;
+        const uri = document.createElement("textarea"); uri.readOnly = true; uri.hidden = true;
+        const codeLabel = document.createElement("label"); codeLabel.textContent = "Code à six chiffres";
+        const code = document.createElement("input"); code.inputMode = "numeric"; code.pattern = "[0-9]{6}"; code.maxLength = 6; code.required = true; code.disabled = true;
+        const enable = document.createElement("button"); enable.type = "submit"; enable.className = "primary-button"; enable.textContent = "Activer la double authentification"; enable.disabled = true;
+        setup.addEventListener("click", async () => {
+          setup.disabled = true;
+          try {
+            const result = await request("/api/auth/2fa/totp/setup", { method: "POST", body: JSON.stringify({ password: password.value }) });
+            secret.hidden = false; secret.value = result.secret;
+            uri.hidden = false; uri.value = result.otpauth_uri;
+            code.disabled = false; enable.disabled = false;
+            status.textContent = "Ajoutez cette clé à votre application d’authentification, puis saisissez le code généré. Conservez la clé en lieu sûr.";
+            setup.textContent = "Clé générée";
+          } catch (error) { status.textContent = error.message; setup.disabled = false; }
+        });
+        form.append(setup, secret, uri, codeLabel, code, enable);
+        form.addEventListener("submit", async event => {
+          event.preventDefault(); enable.disabled = true;
+          try {
+            await request("/api/auth/2fa/totp/enable", { method: "POST", body: JSON.stringify({ password: password.value, code: code.value }) });
+            $("#twofa-button span").textContent = "Activée — gérer";
+            status.textContent = "Double authentification activée. Le code OTP sera demandé à chaque connexion.";
+            form.remove();
+          } catch (error) { status.textContent = error.message; enable.disabled = false; }
+        });
+      }
+      content.append(form, status);
+      password.focus();
+    } catch (error) { content.replaceChildren(); status.textContent = error.message; content.append(status); }
+  }
+  $("#twofa-button").addEventListener("click", openTwoFactorDialog);
   async function openDevicesDialog() {
     $("#settings-dialog-title").textContent = "Appareils connectés";
     const content = $("#settings-dialog-content");
