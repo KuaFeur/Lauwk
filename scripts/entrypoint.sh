@@ -210,6 +210,7 @@ TURN_PID=""
 if [[ "$TURN_ENABLED" == "true" ]]; then
   : "${TURN_SHARED_SECRET:?TURN_SHARED_SECRET is required when TURN_ENABLED=true}"
   : "${TURN_URLS:?TURN_URLS is required when TURN_ENABLED=true}"
+  : "${TURN_EXTERNAL_IP:?TURN_EXTERNAL_IP is required when TURN_ENABLED=true}"
   if [[ ${#TURN_SHARED_SECRET} -lt 32 ]]; then
     echo "TURN_SHARED_SECRET must contain at least 32 characters." >&2
     exit 1
