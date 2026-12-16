@@ -775,7 +775,7 @@ async fn claim_group_member_removals(
     let (_, _, device_id) = current_account(&state, &headers).await?;
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_device(&state, user_id, device_id, &headers).await?;
-    require_group_owner(&state, user_id, conversation_id).await?;
+    require_group_member(&state, user_id, conversation_id).await?;
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let rows = sqlx::query(
@@ -810,7 +810,7 @@ async fn release_group_member_removals(
     let (_, _, device_id) = current_account(&state, &headers).await?;
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_device(&state, user_id, device_id, &headers).await?;
-    require_group_owner(&state, user_id, conversation_id).await?;
+    require_group_member(&state, user_id, conversation_id).await?;
     sqlx::query(
         "UPDATE group_member_removal_events SET claimed_by_device_id=NULL,claim_expires_at=NULL \
          WHERE conversation_id=$1 AND claimed_by_device_id=$2 AND processed_at IS NULL"
@@ -828,7 +828,7 @@ async fn complete_group_member_removal(
     let (_, _, device_id) = current_account(&state, &headers).await?;
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_device(&state, user_id, device_id, &headers).await?;
-    require_group_owner(&state, user_id, conversation_id).await?;
+    require_group_member(&state, user_id, conversation_id).await?;
     let updated = sqlx::query(
         "UPDATE group_member_removal_events SET processed_at=NOW(),processed_by_device_id=$1, \
          claimed_by_device_id=NULL,claim_expires_at=NULL \
