@@ -246,6 +246,13 @@ jobs:
           test "$status" = "201"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/member-removals/$removal_id/complete" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}')"
           test "$status" = "204"
+          for _ in $(seq 1 55); do
+            page_message_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+            payload="$(jq -cn --arg id "$page_message_id" --arg device "$device_id" --arg envelope "$application_envelope" '{id:$id,device_id:$device,protocol_version:1,envelope:$envelope,reply_to_message_id:null,attachment_ids:[]}')"
+            status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$group_id/messages" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
+            test "$status" = "201"
+          done
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$group_id/messages" --header "$auth1" | jq -e --arg id "$removal_id" 'any(.[]; .id == $id)'
           direct_status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct-again.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$(jq -cn --arg username "$user2" '{username:$username}')")"
           echo "direct recreation HTTP status: $direct_status; response: $(cat "$RUNNER_TEMP/direct-again.json")"
           test "$direct_status" = "201" || test "$direct_status" = "200"
