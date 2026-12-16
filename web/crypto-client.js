@@ -2,6 +2,7 @@ import init, { LauwkCryptoState } from "./crypto-pkg/lauwk_crypto_prototype.js";
 import {
   loadDeviceCryptoState,
   saveEncryptedSnapshot,
+  getOrCreateDevicePassphrase,
   createLocalMessageVault,
 } from "./crypto-storage.js";
 
@@ -75,30 +76,45 @@ async function registerDevice(request, state, accountId, deviceId, identity) {
 
 export async function initializeCrypto(accountId, request) {
   if (!accountId) throw new Error("Compte Lauwk introuvable.");
-  const passphrase = window.prompt(
-    "Déverrouillez le chiffrement local avec votre phrase secrète (16 caractères minimum). Elle n’est jamais envoyée au serveur.",
-  );
-  if (passphrase == null) return null;
-  if (new TextEncoder().encode(passphrase).length < 16) {
-    throw new Error("La phrase secrète locale doit contenir au moins 16 octets.");
-  }
-
   wasmReady ??= init();
   await wasmReady;
 
   const storageKey = "lauwk-device-" + accountId;
   let deviceId = localStorage.getItem(storageKey);
-  let localState = deviceId ? await loadDeviceCryptoState(accountId, deviceId) : null;
+  if (!deviceId) {
+    deviceId = createDeviceId();
+    localStorage.setItem(storageKey, deviceId);
+  }
+  const localState = await loadDeviceCryptoState(accountId, deviceId);
+  let passphrase = await getOrCreateDevicePassphrase(accountId, deviceId);
 
-  if (deviceId && localState?.snapshot) {
+  if (localState?.snapshot) {
     const context = new TextEncoder().encode(accountId + "/" + deviceId);
-    let state = new LauwkCryptoState(
-      passphrase,
-      context,
-      localState.snapshot,
-      localState.signaturePublicKey,
-      localState.identity,
-    );
+    let state;
+    try {
+      state = new LauwkCryptoState(
+        passphrase,
+        context,
+        localState.snapshot,
+        localState.signaturePublicKey,
+        localState.identity,
+      );
+    } catch (restoreError) {
+      // One-time compatibility path for snapshots created by the previous
+      // user-entered passphrase flow. New devices never show this prompt.
+      const legacyPassphrase = window.prompt(
+        "Une ancienne sauvegarde chiffrée a été trouvée sur cet appareil. Saisissez une dernière fois son ancienne phrase secrète pour la migrer.",
+      );
+      if (legacyPassphrase == null) throw new Error("Migration de l’ancienne sauvegarde annulée.");
+      state = new LauwkCryptoState(
+        legacyPassphrase,
+        context,
+        localState.snapshot,
+        localState.signaturePublicKey,
+        localState.identity,
+      );
+      passphrase = legacyPassphrase;
+    }
     try {
       await request("/api/devices/" + encodeURIComponent(deviceId) + "/bind", {
         method: "POST",
@@ -115,8 +131,6 @@ export async function initializeCrypto(accountId, request) {
     return createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase, processedMessages: localState.processedMessages });
   }
 
-  deviceId = createDeviceId();
-  localStorage.setItem(storageKey, deviceId);
   const identity = new TextEncoder().encode(accountId + ":" + deviceId);
   const context = new TextEncoder().encode(accountId + "/" + deviceId);
   const state = new LauwkCryptoState(passphrase, context, null, null, null);
