@@ -900,7 +900,7 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
         if envelope.get(..5) != Some(&[0x4c, 0x57, 0x4b, 0x31, 0x03][..]) {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une invitation d’appareil doit contenir un Welcome MLS."));
         }
-        let target_valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices d JOIN conversation_members cm ON cm.user_id=d.user_id AND cm.conversation_id=$1 AND cm.left_at IS NULL WHERE d.id=$2 AND d.revoked_at IS NULL AND d.id<>$3)")
+        let target_valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices d JOIN device_key_bundles b ON b.device_id=d.id AND b.expires_at>NOW() JOIN conversation_members cm ON cm.user_id=d.user_id AND cm.conversation_id=$1 AND cm.left_at IS NULL WHERE d.id=$2 AND d.revoked_at IS NULL AND d.id<>$3)")
             .bind(conversation_id).bind(target_device_id).bind(input.device_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
         if !target_valid { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Appareil destinataire invalide pour cette conversation.")); }
         let lock_valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversation_device_join_locks WHERE conversation_id=$1 AND locked_by_device_id=$2 AND expires_at>NOW())")
