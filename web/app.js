@@ -421,7 +421,7 @@
           chip.className = "message-reaction" + (value.own ? " active" : "");
           chip.innerHTML = '<span class="material-symbols-rounded">' + (icons[reaction] || "add_reaction") + '</span><span>' + value.count + '</span>';
           chip.addEventListener("click", () => value.own
-            ? removeReaction(reactions.find(item => item.id === value.ids.find(id => reactions.some(candidate => candidate.id === id && candidate.actor_user_id === currentUser.id))))
+            ? removeReaction(reactions.find(item => item.actor_user_id === currentUser.id && item.reaction === reaction))
             : sendReaction(message, reaction));
           reactionBar.append(chip);
         });
