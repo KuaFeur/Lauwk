@@ -7,9 +7,9 @@ use axum::{
     extract::State,
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post, delete},
+    routing::{get, post, delete, patch, put},
 };
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::{URL_SAFE_NO_PAD, STANDARD}};
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -45,6 +45,17 @@ struct LoginRequest {
     username: String,
     password: String,
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileRequest { username: String }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AvatarRequest { content_type: String, data: String }
+
+#[derive(Debug, Serialize)]
+struct ProfileResponse { username: String, avatar: Option<String> }
 
 #[derive(Debug, Serialize)]
 struct PublicUser {
@@ -162,7 +173,9 @@ pub fn router(state: AuthState) -> Router {
         .route("/logout", post(logout))
         .route("/me", get(me))
         .route("/account", delete(delete_account))
-        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
+        .route("/profile", get(get_profile).patch(update_profile))
+        .route("/profile/avatar", put(update_avatar).delete(delete_avatar))
+        .layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024))
         .with_state(state)
 }
 
@@ -452,6 +465,74 @@ async fn delete_account(
     );
     response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(response)
+}
+
+async fn authenticated_user(state: &AuthState, headers: &HeaderMap) -> Result<Uuid, ApiError> {
+    let token = session_cookie(headers).ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Authentification requise."))?;
+    let token_hash = hash_session_token(token);
+    sqlx::query_scalar(
+        "SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND u.disabled_at IS NULL"
+    )
+    .bind(token_hash).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+    .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Session invalide ou expirée."))
+}
+
+async fn get_profile(State(state): State<AuthState>, headers: HeaderMap) -> Result<Json<ProfileResponse>, ApiError> {
+    let user_id = authenticated_user(&state, &headers).await?;
+    let row = sqlx::query("SELECT username,avatar_mime,avatar_data FROM users WHERE id=$1 AND disabled_at IS NULL")
+        .bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let username: String = row.try_get("username").map_err(|_| ApiError::internal())?;
+    let mime: Option<String> = row.try_get("avatar_mime").map_err(|_| ApiError::internal())?;
+    let data: Option<Vec<u8>> = row.try_get("avatar_data").map_err(|_| ApiError::internal())?;
+    let avatar = match (mime, data) {
+        (Some(mime), Some(data)) => Some(format!("data:{mime};base64,{}", STANDARD.encode(data))),
+        _ => None,
+    };
+    Ok(Json(ProfileResponse { username, avatar }))
+}
+
+async fn update_profile(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<ProfileRequest>) -> Result<Json<ProfileResponse>, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let username = normalize_username(&input.username)?;
+    let changed = sqlx::query("UPDATE users SET username=$1 WHERE id=$2 AND disabled_at IS NULL")
+        .bind(&username).bind(user_id).execute(&state.pool).await;
+    if let Err(sqlx::Error::Database(db)) = changed {
+        if db.code().as_deref() == Some("23505") {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Ce pseudonyme est déjà utilisé."));
+        }
+        return Err(ApiError::internal());
+    }
+    if changed.is_err() { return Err(ApiError::internal()); }
+    get_profile(State(state), headers).await
+}
+
+async fn update_avatar(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<AvatarRequest>) -> Result<StatusCode, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let mime = input.content_type.as_str();
+    let data = STANDARD.decode(input.data.as_bytes()).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Image invalide."))?;
+    if data.is_empty() || data.len() > 2 * 1024 * 1024 {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "L’image doit peser au maximum 2 Mo."));
+    }
+    let valid = match mime {
+        "image/png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => data.starts_with(&[0xff, 0xd8, 0xff]),
+        "image/webp" => data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP",
+        _ => false,
+    };
+    if !valid { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Formats acceptés : PNG, JPEG ou WebP.")); }
+    sqlx::query("UPDATE users SET avatar_mime=$1,avatar_data=$2 WHERE id=$3 AND disabled_at IS NULL")
+        .bind(mime).bind(data).bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_avatar(State(state): State<AuthState>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    sqlx::query("UPDATE users SET avatar_mime=NULL,avatar_data=NULL WHERE id=$1 AND disabled_at IS NULL")
+        .bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn me(State(state): State<AuthState>, headers: HeaderMap) -> Result<Response, ApiError> {
