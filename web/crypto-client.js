@@ -131,7 +131,7 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       return new Uint8Array(encrypted);
     },
     async processMessage(conversationId, envelope) {
-      const plaintext = state.process_message(uuidBytes(conversationId), new Uint8Array(envelope));
+      const plaintext = await state.process_message(uuidBytes(conversationId), new Uint8Array(envelope));
       await persist();
       return new Uint8Array(plaintext);
     },
