@@ -288,6 +288,7 @@ struct MessageItem {
 #[derive(Serialize)]
 struct ReactionItem {
     id: Uuid,
+    message_id: Uuid,
     actor_user_id: Uuid,
     actor_device_id: Uuid,
     envelope: String,
