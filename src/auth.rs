@@ -500,6 +500,12 @@ async fn delete_account(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
+    sqlx::query("UPDATE group_invitations SET status='revoked',responded_at=NOW() WHERE (inviter_user_id=$1 OR invitee_user_id=$1) AND status='pending'")
+        .bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("UPDATE conversation_members SET left_at=COALESCE(left_at,NOW()) WHERE user_id=$1")
+        .bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM conversation_devices WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1)")
+        .bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("UPDATE calls SET status='ended',ended_at=NOW() WHERE (caller_user_id=$1 OR callee_user_id=$1) AND status IN ('ringing','active')")
         .bind(user_id)
         .execute(&mut *tx)
