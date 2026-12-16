@@ -544,6 +544,7 @@
           hasGroup = await processConversationEvents(conversation, events);
         }
       }
+      const groupReady = hasGroup && messages.length > 0;
       if (!groupReady) {
         $("#crypto-status").hidden = false;
         $("#crypto-status").textContent = "En attente d’une invitation chiffrée depuis un appareil déjà membre de cette conversation.";
@@ -575,7 +576,6 @@
         } catch {}
       }
       renderMessageList(conversation, messages);
-      const groupReady = hasGroup && messages.length > 0;
       input.disabled = !groupReady;
       send.disabled = !groupReady;
       $("#attach-button").disabled = !groupReady;
