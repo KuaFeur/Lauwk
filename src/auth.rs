@@ -7,7 +7,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post, delete, patch, put},
+    routing::{get, post, delete, put},
 };
 use base64::{Engine as _, engine::general_purpose::{URL_SAFE_NO_PAD, STANDARD}};
 use chacha20poly1305::{aead::{Aead, KeyInit}, ChaCha20Poly1305, Nonce};
@@ -833,10 +833,10 @@ async fn update_profile(State(state): State<AuthState>, headers: HeaderMap, Json
     let changed = sqlx::query("UPDATE users SET username=$1 WHERE id=$2 AND disabled_at IS NULL")
         .bind(&username).bind(user_id).execute(&state.pool).await;
     if let Err(error) = &changed {
-        if let sqlx::Error::Database(db) = error {
-            if db.code().as_deref() == Some("23505") {
-                return Err(ApiError::new(StatusCode::CONFLICT, "Ce pseudonyme est déjà utilisé."));
-            }
+        if let sqlx::Error::Database(db) = error
+            && db.code().as_deref() == Some("23505")
+        {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Ce pseudonyme est déjà utilisé."));
         }
         return Err(ApiError::internal());
     }
