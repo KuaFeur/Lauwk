@@ -60,17 +60,21 @@ This roadmap tracks the staged Rust delivery plan. Items are not complete merely
 
 - [x] Implement the public landing page at `/` and account entry point at `/app`.
 - [x] Implement pseudonym-only registration, login, logout and session validation.
+- [x] Implement profile editing, avatar upload, TOTP 2FA, passkeys, device management, blocking and account deletion.
 - [x] Implement authenticated device registry and revocation API.
-- [x] Implement direct and private-group conversation creation and membership reads.
+- [x] Implement direct conversations and private groups with encrypted DM invitations and explicit acceptance.
 - [x] Implement message send, bounded history, edit, deletion tombstones and replies.
 - [x] Implement opaque reaction envelopes.
 - [x] Implement resumable 500 MB chunked attachment transfer with integrity checks.
-- [ ] Implement client-side cryptographic protocol and secure key storage.
-- [ ] Implement private messaging web UI for all first-version features.
-- [ ] Implement real-time delivery and notifications.
-- [ ] Implement authenticated multi-device pairing, key verification and group rekeying.
+- [x] Integrate the experimental browser MLS/WASM client, encrypted IndexedDB snapshots and local encrypted message cache.
+- [x] Implement the first-version web UI for discussions, calls, profile, devices and blocked accounts.
+- [x] Implement WebRTC audio-call signalling and recent-call history.
+- [ ] Complete independent review and production hardening of the experimental MLS client and encrypted local storage.
+- [ ] Complete real-time delivery and notifications (the current inbox/history uses polling).
+- [ ] Implement authenticated QR-based device pairing, key verification/transparency and secure recovery.
+- [ ] Complete group member removal, revocation and every rekey/recovery edge case.
 - [ ] Add message abuse quotas and per-network/IP controls.
-- [ ] Add automated security, fuzz, abuse and cross-account isolation tests.
+- [ ] Expand automated security, fuzz, abuse and cross-account isolation tests beyond the current CI smoke suite.
 - [ ] Define web stability criteria and meet them.
 - [ ] Run an external penetration test.
 - [ ] Resolve critical/high findings before public launch.
