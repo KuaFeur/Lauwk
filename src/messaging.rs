@@ -220,6 +220,29 @@ struct NewUploadRequest {
 #[derive(Deserialize)]
 struct MessageQuery { before: Option<Uuid> }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallRequest { conversation_id: Uuid, call_type: String }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallSignalRequest { kind: String, payload: serde_json::Value }
+
+#[derive(Deserialize)]
+struct CallSignalQuery { after: Option<i64> }
+
+#[derive(Serialize)]
+struct CallCreated { id: Uuid, conversation_id: Uuid, peer_user_id: Uuid, call_type: String }
+
+#[derive(Serialize)]
+struct IncomingCallItem { id: Uuid, conversation_id: Uuid, caller_user_id: Uuid, caller_username: String, call_type: String, created_at: String }
+
+#[derive(Serialize)]
+struct CallHistoryItem { id: Uuid, conversation_id: Uuid, peer_username: String, direction: String, call_type: String, status: String, created_at: String, answered_at: Option<String>, ended_at: Option<String> }
+
+#[derive(Serialize)]
+struct CallSignalItem { id: i64, sender_user_id: Uuid, kind: String, payload: serde_json::Value, created_at: String }
+
 #[derive(Serialize)]
 struct ConversationItem {
     id: Uuid,
@@ -297,6 +320,12 @@ pub fn router(state: MessagingState) -> Router {
         .route("/messages/{id}", patch(edit_message).delete(delete_message))
         .route("/messages/{id}/reactions", get(list_reactions).post(add_reaction))
         .route("/reactions/{id}", delete(remove_reaction))
+        .route("/calls", post(create_call))
+        .route("/calls/incoming", get(list_incoming_calls))
+        .route("/calls/recent", get(list_recent_calls))
+        .route("/calls/{id}/signals", get(list_call_signals).post(send_call_signal))
+        .route("/calls/{id}/answer", post(answer_call))
+        .route("/calls/{id}/end", post(end_call))
         .route("/attachments/uploads", post(create_upload))
         .route("/attachments/uploads/{id}", get(upload_status).post(finish_upload))
         .route("/attachments/uploads/{id}/chunks/{index}", put(upload_chunk))
@@ -805,6 +834,122 @@ async fn remove_reaction(State(state):State<MessagingState>,Path(reaction_id):Pa
     let result=sqlx::query("DELETE FROM message_reactions WHERE id=$1 AND actor_user_id=$2")
         .bind(reaction_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Réaction introuvable."));}
+    Ok(StatusCode::NO_CONTENT)
+}
+
+
+async fn create_call(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<CallRequest>) -> Result<(StatusCode, Json<CallCreated>), ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_account(&state, &headers).await?.0;
+    if input.call_type != "audio" && input.call_type != "video" {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Type d’appel invalide."));
+    }
+    let peer_id: Uuid = sqlx::query_scalar(
+        "SELECT cm.user_id FROM conversations c JOIN conversation_members mine ON mine.conversation_id=c.id AND mine.user_id=$1 AND mine.left_at IS NULL JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id<>$1 AND cm.left_at IS NULL WHERE c.id=$2 AND c.kind='direct' LIMIT 1"
+    ).bind(user_id).bind(input.conversation_id).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Conversation directe introuvable."))?;
+    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_user_id=$1 AND blocked_user_id=$2) OR (blocker_user_id=$2 AND blocked_user_id=$1))")
+        .bind(user_id).bind(peer_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Cet appel n’est pas disponible.")); }
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO calls(id,conversation_id,caller_user_id,callee_user_id,call_type,status) VALUES($1,$2,$3,$4,$5,'ringing')")
+        .bind(id).bind(input.conversation_id).bind(user_id).bind(peer_id).bind(&input.call_type)
+        .execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok((StatusCode::CREATED, Json(CallCreated { id, conversation_id: input.conversation_id, peer_user_id: peer_id, call_type: input.call_type })))
+}
+
+async fn list_incoming_calls(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<IncomingCallItem>>, ApiError> {
+    let user_id = current_account(&state, &headers).await?.0;
+    let rows = sqlx::query("SELECT c.id,c.conversation_id,c.caller_user_id,u.username AS caller_username,c.call_type,c.created_at::text AS created_at FROM calls c JOIN users u ON u.id=c.caller_user_id WHERE c.callee_user_id=$1 AND c.status='ringing' AND c.created_at>NOW()-INTERVAL '90 seconds' ORDER BY c.created_at DESC LIMIT 5")
+        .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let items = rows.into_iter().map(|r| Ok(IncomingCallItem {
+        id:r.try_get("id").map_err(|_|ApiError::internal())?,
+        conversation_id:r.try_get("conversation_id").map_err(|_|ApiError::internal())?,
+        caller_user_id:r.try_get("caller_user_id").map_err(|_|ApiError::internal())?,
+        caller_username:r.try_get("caller_username").map_err(|_|ApiError::internal())?,
+        call_type:r.try_get("call_type").map_err(|_|ApiError::internal())?,
+        created_at:r.try_get("created_at").map_err(|_|ApiError::internal())?,
+    })).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn list_recent_calls(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<CallHistoryItem>>, ApiError> {
+    let user_id = current_account(&state, &headers).await?.0;
+    let rows = sqlx::query("SELECT c.id,c.conversation_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS peer_username,CASE WHEN c.caller_user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction,c.call_type,c.status,c.created_at::text AS created_at,c.answered_at::text AS answered_at,c.ended_at::text AS ended_at FROM calls c JOIN users u ON u.id=CASE WHEN c.caller_user_id=$1 THEN c.callee_user_id ELSE c.caller_user_id END WHERE c.caller_user_id=$1 OR c.callee_user_id=$1 ORDER BY c.created_at DESC LIMIT 100")
+        .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let items = rows.into_iter().map(|r| Ok(CallHistoryItem {
+        id:r.try_get("id").map_err(|_|ApiError::internal())?,
+        conversation_id:r.try_get("conversation_id").map_err(|_|ApiError::internal())?,
+        peer_username:r.try_get("peer_username").map_err(|_|ApiError::internal())?,
+        direction:r.try_get("direction").map_err(|_|ApiError::internal())?,
+        call_type:r.try_get("call_type").map_err(|_|ApiError::internal())?,
+        status:r.try_get("status").map_err(|_|ApiError::internal())?,
+        created_at:r.try_get("created_at").map_err(|_|ApiError::internal())?,
+        answered_at:r.try_get("answered_at").map_err(|_|ApiError::internal())?,
+        ended_at:r.try_get("ended_at").map_err(|_|ApiError::internal())?,
+    })).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn send_call_signal(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, headers: HeaderMap, Json(input): Json<CallSignalRequest>) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_account(&state, &headers).await?.0;
+    if !matches!(input.kind.as_str(), "offer" | "answer" | "ice") {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Signal d’appel invalide."));
+    }
+    let payload = serde_json::to_vec(&input.payload).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Signal invalide."))?;
+    if payload.is_empty() || payload.len() > 65_536 {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "Signal trop volumineux."));
+    }
+    let row = sqlx::query("SELECT caller_user_id,callee_user_id,status FROM calls WHERE id=$1 AND (caller_user_id=$2 OR callee_user_id=$2)")
+        .bind(call_id).bind(user_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Appel introuvable."))?;
+    let caller: Uuid = row.try_get("caller_user_id").map_err(|_|ApiError::internal())?;
+    let callee: Uuid = row.try_get("callee_user_id").map_err(|_|ApiError::internal())?;
+    let status: String = row.try_get("status").map_err(|_|ApiError::internal())?;
+    if status == "ended" || status == "missed" || status == "declined" {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Cet appel est terminé."));
+    }
+    let target = if user_id == caller { callee } else { caller };
+    sqlx::query("INSERT INTO call_signals(call_id,sender_user_id,target_user_id,kind,payload) VALUES($1,$2,$3,$4,$5)")
+        .bind(call_id).bind(user_id).bind(target).bind(input.kind).bind(input.payload)
+        .execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_call_signals(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, Query(query): Query<CallSignalQuery>, headers: HeaderMap) -> Result<Json<Vec<CallSignalItem>>, ApiError> {
+    let user_id = current_account(&state, &headers).await?.0;
+    let participant: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM calls WHERE id=$1 AND (caller_user_id=$2 OR callee_user_id=$2))")
+        .bind(call_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if !participant { return Err(ApiError::new(StatusCode::NOT_FOUND, "Appel introuvable.")); }
+    let after = query.after.unwrap_or(0);
+    let rows = sqlx::query("SELECT id,sender_user_id,kind,payload,created_at::text AS created_at FROM call_signals WHERE call_id=$1 AND target_user_id=$2 AND id>$3 ORDER BY id ASC LIMIT 100")
+        .bind(call_id).bind(user_id).bind(after).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+    let items = rows.into_iter().map(|r| Ok(CallSignalItem {
+        id:r.try_get("id").map_err(|_|ApiError::internal())?,
+        sender_user_id:r.try_get("sender_user_id").map_err(|_|ApiError::internal())?,
+        kind:r.try_get("kind").map_err(|_|ApiError::internal())?,
+        payload:r.try_get("payload").map_err(|_|ApiError::internal())?,
+        created_at:r.try_get("created_at").map_err(|_|ApiError::internal())?,
+    })).collect::<Result<Vec<_>,ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn answer_call(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_account(&state, &headers).await?.0;
+    let result = sqlx::query("UPDATE calls SET status='active',answered_at=NOW() WHERE id=$1 AND callee_user_id=$2 AND status='ringing' AND created_at>NOW()-INTERVAL '90 seconds'")
+        .bind(call_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if result.rows_affected()==0 { return Err(ApiError::new(StatusCode::CONFLICT, "Cet appel n’est plus disponible.")); }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn end_call(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_account(&state, &headers).await?.0;
+    let result = sqlx::query("UPDATE calls SET status=CASE WHEN status='ringing' AND callee_user_id=$2 THEN 'missed' ELSE 'ended' END,ended_at=NOW() WHERE id=$1 AND (caller_user_id=$2 OR callee_user_id=$2) AND status IN ('ringing','active')")
+        .bind(call_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if result.rows_affected()==0 { return Err(ApiError::new(StatusCode::NOT_FOUND, "Appel introuvable ou déjà terminé.")); }
     Ok(StatusCode::NO_CONTENT)
 }
 
