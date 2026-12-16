@@ -66,6 +66,9 @@ A session is bound to one device for messaging writes. Revoked devices cannot pu
 - `POST /api/conversations/{conversation_id}/invites` — create a pending invitation for a pseudonym. The creator receives an invitation ID.
 - `POST /api/group-invitations/{invitation_id}/accept` — accept an invitation and become a group member.
 - `POST /api/group-invitations/{invitation_id}/decline` — decline an invitation.
+- `POST /api/conversations/{conversation_id}/member-removals/claim` — claim pending MLS device removals in a direct or group conversation.
+- `DELETE /api/conversations/{conversation_id}/member-removals/claim` — release unprocessed removal claims.
+- `POST /api/conversations/{conversation_id}/member-removals/{event_id}/complete` — complete a removal after its MLS Commit is delivered and merged.
 - `PATCH /api/conversations/{conversation_id}/metadata` — store an opaque group metadata envelope.
 
 The browser creates or reuses a direct MLS conversation with each invitee and sends the invitation card as encrypted application content. The card identifies the group, inviter and invitation ID and includes a **Rejoindre le groupe** action. The server validates the invitation against the authenticated invitee before adding membership. The owner client then adds the invitee's active devices to the MLS group and sends targeted Welcome messages. The inbox refresh process retries pending device joins while the inviter is online.
@@ -126,17 +129,17 @@ The server does not encrypt attachments itself or verify that the client encrypt
 10. Deleting a message removes its reactions, detaches its files, marks the files deleted and removes their chunk directory.
 11. Group invitees are not members until the invitation is accepted.
 12. Accepting a group invitation rechecks block relationships and invitation expiry.
-13. Account deletion revokes pending invitations, leaves conversations, revokes devices and removes device-group membership; the immutable account UUID is not reused.
+13. Account deletion and device revocation create MLS removal events for joined direct/group devices; ordinary conversation writes remain blocked until a claimed device sends and merges the removal Commit. The immutable account UUID is not reused.
 
 ## Current limitations and release blockers
 
 - The MLS ciphersuite is draft-based and the OpenMLS dependency is a release candidate; no independent cryptographic audit has been completed.
 - No key transparency, safety-number/key verification UI, QR-based device pairing or secure account/key recovery.
-- No complete interoperability matrix across browsers, devices and concurrent multi-device joins.
+- No complete interoperability matrix across browsers, devices and concurrent multi-device joins or adversarial rekey/recovery edge cases.
 - No WebSocket/SSE delivery or push notifications. The browser currently polls the inbox and selected message history.
 - No per-IP/network message throttling or general message-rate quotas.
 - Redis is bundled but is not yet used by messaging APIs.
 - Long-term message/attachment retention and verified backup/restore operations are not finalized.
-- CI smoke tests verify transport, group invitation acceptance, account deletion isolation and selected crypto round trips; they do not prove complete end-to-end security.
+- CI smoke tests verify transport, group invitation acceptance, account deletion isolation, MLS removal-event gating, commit retention beyond the history page and selected crypto round trips; they do not prove complete end-to-end security.
 
 Do not claim production-grade end-to-end or post-quantum security until the protocol and implementation have undergone independent review, interoperability testing, fuzzing, crash/replay testing and an external penetration test.
