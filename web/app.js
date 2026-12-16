@@ -1241,6 +1241,11 @@
           revoke.disabled = true;
           try {
             await request("/api/devices/" + encodeURIComponent(device.id), { method: "DELETE" });
+            if (cryptoClient && cryptoClient.deviceId === device.id && currentUser) {
+              const { deleteEncryptedSnapshot } = await import("./crypto-storage.js");
+              await deleteEncryptedSnapshot(currentUser.id, device.id);
+              cryptoClient = null;
+            }
             row.remove();
             if (!content.querySelector(".setting-row")) {
               const empty = document.createElement("p");
