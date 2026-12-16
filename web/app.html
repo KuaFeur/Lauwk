@@ -30,6 +30,8 @@
         <input id="login-username" name="username" autocomplete="username" minlength="3" maxlength="24" required placeholder="Votre pseudonyme">
         <label for="login-password">Mot de passe</label>
         <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required placeholder="Votre mot de passe">
+        <label for="login-otp">Code OTP (si activé)</label>
+        <input id="login-otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000">
         <button class="primary-button" type="submit">Se connecter <span class="material-symbols-rounded">arrow_forward</span></button>
       </form>
       <form id="register-panel" class="auth-form" hidden>
