@@ -124,7 +124,12 @@ export async function initializeCrypto(accountId, request) {
       });
     } catch (error) {
       if (error.status === 404) {
-        throw new Error("Cet appareil a été révoqué ou supprimé. Ses anciennes clés ne seront pas réutilisées.");
+        // The local snapshot can outlive its server-side device record (for example,
+        // when an earlier first-time registration was interrupted). Never reuse that
+        // orphaned identity: enrol a fresh device automatically after this authenticated login.
+        const replacementDeviceId = createDeviceId();
+        localStorage.setItem(storageKey, replacementDeviceId);
+        return initializeCrypto(accountId, request);
       }
       throw error;
     }
