@@ -223,7 +223,8 @@ jobs:
           jq -e --arg group "$group_id" '.conversation_id == $group' "$RUNNER_TEMP/group-accepted.json"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth2" | jq -e --arg group "$group_id" 'any(.[]; .id == $group and .kind == "group" and (.members | length == 2))'
           delete_payload="$(jq -cn --arg password "$password" '{password:$password}')"
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE http://127.0.0.1:6410/api/auth/account --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$delete_payload")"
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/delete-account.json" --write-out '%{http_code}' --request DELETE http://127.0.0.1:6410/api/auth/account --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$delete_payload")"
+          echo "account deletion HTTP status: $status; response: $(cat "$RUNNER_TEMP/delete-account.json")"
           test "$status" = "204"
           token3="$(register_account "$user2" recreated)"
           test -n "$token3"
