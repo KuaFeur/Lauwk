@@ -94,13 +94,13 @@
           </div>
           <div class="message-area" id="message-area" hidden>
             <p class="crypto-status" id="crypto-status" role="status" hidden></p>
-            <div class="message-placeholder"><span class="material-symbols-rounded">shield_lock</span><strong>Votre espace de conversation</strong><p>Le protocole de chiffrement et la synchronisation des messages doivent être initialisés sur cet appareil avant tout envoi.</p><span class="setup-state">EN ATTENTE DE L’INITIALISATION CRYPTOGRAPHIQUE</span></div>
+            <div class="message-list" id="message-list" aria-live="polite"></div>
           </div>
           <form class="composer" id="composer" hidden>
             <button type="button" class="icon-button composer-attach" id="attach-button" aria-label="Joindre un fichier" title="Joindre un fichier"><span class="material-symbols-rounded">attach_file</span></button>
             <input id="attachment-input" type="file" hidden>
-            <input id="message-input" type="text" placeholder="Écrire un message…" disabled aria-label="Écrire un message">
-            <button type="button" class="icon-button composer-send" disabled aria-label="Envoyer"><span class="material-symbols-rounded">send</span></button>
+            <input id="message-input" type="text" placeholder="Écrire un message…" maxlength="10000" aria-label="Écrire un message">
+            <button type="submit" class="icon-button composer-send" id="composer-send" aria-label="Envoyer"><span class="material-symbols-rounded">send</span></button>
           </form>
         </section>
       </section>
