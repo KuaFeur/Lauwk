@@ -20,6 +20,8 @@ use sqlx::{PgPool, Row};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
+use url::Url;
+use webauthn_rs::prelude::*;
 
 const SESSION_COOKIE: &str = "lauwk_session";
 const SESSION_SECONDS: i64 = 30 * 24 * 60 * 60;
@@ -33,6 +35,7 @@ pub struct AuthState {
     secure_cookie: bool,
     dummy_password_hash: Arc<str>,
     hash_slots: Arc<Semaphore>,
+    webauthn: Arc<Webauthn>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,6 +172,10 @@ pub async fn initialize(
 
     sqlx::migrate!("./migrations").run(&pool).await?;
 
+    let rp_origin = Url::parse(&origin)?;
+    let rp_id = rp_origin.host_str().ok_or("PUBLIC_ORIGIN has no valid host")?.to_owned();
+    let webauthn = WebauthnBuilder::new(&rp_id, &rp_origin)?.rp_name("Lauwk").build()?;
+
     let dummy_password_hash = hash_password("lauwk-dummy-password-never-used")
         .map_err(|_| std::io::Error::other("could not initialize password hashing"))?;
 
@@ -178,6 +185,7 @@ pub async fn initialize(
         secure_cookie,
         dummy_password_hash: Arc::from(dummy_password_hash),
         hash_slots: Arc::new(Semaphore::new(4)),
+        webauthn: Arc::new(webauthn),
     })
 }
 
@@ -193,6 +201,12 @@ pub fn router(state: AuthState) -> Router {
         .route("/2fa/totp/setup", post(setup_totp))
         .route("/2fa/totp/enable", post(enable_totp))
         .route("/2fa/totp/disable", post(disable_totp))
+        .route("/passkeys", get(list_passkeys))
+        .route("/passkeys/{id}", delete(delete_passkey))
+        .route("/passkeys/register/start", post(start_passkey_registration))
+        .route("/passkeys/register/finish", post(finish_passkey_registration))
+        .route("/passkeys/auth/start", post(start_passkey_authentication))
+        .route("/passkeys/auth/finish", post(finish_passkey_authentication))
         .layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024))
         .with_state(state)
 }
@@ -561,6 +575,159 @@ fn verify_totp(secret: &[u8], code: &str) -> bool {
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() { return false; }
     left.iter().zip(right).fold(0_u8, |diff, (a,b)| diff | (a ^ b)) == 0
+}
+
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasskeyRegistrationFinishRequest {
+    challenge_id: Uuid,
+    credential: RegisterPublicKeyCredential,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasskeyAuthenticationStartRequest { username: String }
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasskeyAuthenticationFinishRequest {
+    challenge_id: Uuid,
+    credential: PublicKeyCredential,
+}
+
+#[derive(Debug, Serialize)]
+struct PasskeyListItem { id: Uuid, label: String, created_at: String }
+
+async fn list_passkeys(State(state): State<AuthState>, headers: HeaderMap) -> Result<Json<Vec<PasskeyListItem>>, ApiError> {
+    let user_id = authenticated_user(&state, &headers).await?;
+    let rows = sqlx::query("SELECT id,label,created_at::text AS created_at FROM passkeys WHERE user_id=$1 ORDER BY created_at DESC")
+        .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let items = rows.into_iter().map(|row| Ok(PasskeyListItem {
+        id: row.try_get("id").map_err(|_| ApiError::internal())?,
+        label: row.try_get("label").map_err(|_| ApiError::internal())?,
+        created_at: row.try_get("created_at").map_err(|_| ApiError::internal())?,
+    })).collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn delete_passkey(State(state): State<AuthState>, headers: HeaderMap, axum::extract::Path(id): axum::extract::Path<Uuid>) -> Result<StatusCode, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let result = sqlx::query("DELETE FROM passkeys WHERE id=$1 AND user_id=$2").bind(id).bind(user_id)
+        .execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if result.rows_affected() == 0 { return Err(ApiError::new(StatusCode::NOT_FOUND, "Clé d’accès introuvable.")); }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_passkey_registration(State(state): State<AuthState>, headers: HeaderMap) -> Result<Json<serde_json::Value>, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1 AND disabled_at IS NULL")
+        .bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let existing: Vec<Passkey> = sqlx::query_scalar::<_, serde_json::Value>("SELECT credential FROM passkeys WHERE user_id=$1")
+        .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?
+        .into_iter().map(|value| serde_json::from_value(value).map_err(|_| ApiError::internal()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let exclude = existing.iter().map(|passkey| passkey.cred_id().clone()).collect::<Vec<_>>();
+    let (challenge, registration) = state.webauthn.start_passkey_registration(
+        user_id, &username, &username, if exclude.is_empty() { None } else { Some(exclude) }
+    ).map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Impossible de préparer l’enregistrement de cette clé."))?;
+    let challenge_id = Uuid::new_v4();
+    let state_json = serde_json::to_value(registration).map_err(|_| ApiError::internal())?;
+    sqlx::query("INSERT INTO passkey_challenges(id,user_id,kind,state,expires_at) VALUES($1,$2,'register',$3,NOW()+INTERVAL '5 minutes')")
+        .bind(challenge_id).bind(user_id).bind(state_json).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(Json(serde_json::json!({"challenge_id":challenge_id,"options":challenge})))
+}
+
+async fn finish_passkey_registration(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<PasskeyRegistrationFinishRequest>) -> Result<StatusCode, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let user_id = authenticated_user(&state, &headers).await?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let row = sqlx::query("SELECT user_id,state FROM passkey_challenges WHERE id=$1 AND kind='register' AND expires_at>NOW() FOR UPDATE")
+        .bind(input.challenge_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Défi d’enregistrement expiré ou invalide."))?;
+    let challenge_user: Uuid = row.try_get("user_id").map_err(|_| ApiError::internal())?;
+    if challenge_user != user_id { return Err(ApiError::new(StatusCode::FORBIDDEN, "Défi associé à un autre compte.")); }
+    let state_json: serde_json::Value = row.try_get("state").map_err(|_| ApiError::internal())?;
+    let registration: PasskeyRegistration = serde_json::from_value(state_json).map_err(|_| ApiError::internal())?;
+    let passkey = state.webauthn.finish_passkey_registration(&input.credential, &registration)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "La vérification de la clé d’accès a échoué."))?;
+    let credential_id = serde_json::to_string(passkey.cred_id()).map_err(|_| ApiError::internal())?;
+    let credential = serde_json::to_value(passkey).map_err(|_| ApiError::internal())?;
+    sqlx::query("INSERT INTO passkeys(id,user_id,credential_id,credential,label) VALUES($1,$2,$3,$4,'Clé d’accès')")
+        .bind(Uuid::new_v4()).bind(user_id).bind(credential_id).bind(credential)
+        .execute(&mut *tx).await.map_err(|error| {
+            if matches!(error, sqlx::Error::Database(ref db) if db.code().as_deref()==Some("23505")) {
+                ApiError::new(StatusCode::CONFLICT, "Cette clé d’accès est déjà associée à un compte.")
+            } else { ApiError::internal() }
+        })?;
+    sqlx::query("DELETE FROM passkey_challenges WHERE id=$1").bind(input.challenge_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_passkey_authentication(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<PasskeyAuthenticationStartRequest>) -> Result<Json<serde_json::Value>, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let username = normalize_username(&input.username)?;
+    let row = sqlx::query("SELECT id FROM users WHERE username=$1 AND disabled_at IS NULL")
+        .bind(username).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Aucune clé d’accès disponible pour ce pseudonyme."))?;
+    let user_id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
+    let values: Vec<serde_json::Value> = sqlx::query_scalar("SELECT credential FROM passkeys WHERE user_id=$1")
+        .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let passkeys: Vec<Passkey> = values.into_iter().map(|value| serde_json::from_value(value).map_err(|_| ApiError::internal()))
+        .collect::<Result<Vec<_>, _>>()?;
+    if passkeys.is_empty() { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Aucune clé d’accès disponible pour ce pseudonyme.")); }
+    let (challenge, authentication) = state.webauthn.start_passkey_authentication(&passkeys)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Impossible de préparer l’authentification."))?;
+    let challenge_id = Uuid::new_v4();
+    let state_json = serde_json::to_value(authentication).map_err(|_| ApiError::internal())?;
+    sqlx::query("INSERT INTO passkey_challenges(id,user_id,kind,state,expires_at) VALUES($1,$2,'authenticate',$3,NOW()+INTERVAL '5 minutes')")
+        .bind(challenge_id).bind(user_id).bind(state_json).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(Json(serde_json::json!({"challenge_id":challenge_id,"options":challenge})))
+}
+
+async fn finish_passkey_authentication(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<PasskeyAuthenticationFinishRequest>) -> Result<Response, ApiError> {
+    require_same_origin(&state, &headers)?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let row = sqlx::query("SELECT user_id,state FROM passkey_challenges WHERE id=$1 AND kind='authenticate' AND expires_at>NOW() FOR UPDATE")
+        .bind(input.challenge_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Défi d’authentification expiré ou invalide."))?;
+    let user_id: Uuid = row.try_get("user_id").map_err(|_| ApiError::internal())?;
+    let state_json: serde_json::Value = row.try_get("state").map_err(|_| ApiError::internal())?;
+    let authentication: PasskeyAuthentication = serde_json::from_value(state_json).map_err(|_| ApiError::internal())?;
+    let rows = sqlx::query("SELECT id,credential FROM passkeys WHERE user_id=$1").bind(user_id)
+        .fetch_all(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    let mut credentials = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
+        let value: serde_json::Value = row.try_get("credential").map_err(|_| ApiError::internal())?;
+        let passkey: Passkey = serde_json::from_value(value).map_err(|_| ApiError::internal())?;
+        credentials.push((id, passkey));
+    }
+    let mut passkeys = credentials.iter().map(|(_, passkey)| passkey.clone()).collect::<Vec<_>>();
+    let result = state.webauthn.finish_passkey_authentication(&input.credential, &authentication)
+        .map_err(|_| ApiError::new(StatusCode::UNAUTHORIZED, "La vérification de la clé d’accès a échoué."))?;
+    for (index, passkey) in passkeys.iter_mut().enumerate() {
+        if passkey.update_credential(&result).is_some() {
+            let value = serde_json::to_value(passkey).map_err(|_| ApiError::internal())?;
+            sqlx::query("UPDATE passkeys SET credential=$1 WHERE id=$2").bind(value).bind(credentials[index].0)
+                .execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+        }
+    }
+    sqlx::query("DELETE FROM passkey_challenges WHERE id=$1").bind(input.challenge_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1 AND disabled_at IS NULL")
+        .bind(user_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Compte indisponible."))?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    let token = create_session_token();
+    let token_hash = hash_session_token(&token);
+    sqlx::query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '30 days')")
+        .bind(Uuid::new_v4()).bind(user_id).bind(token_hash).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let user = PublicUser { id: user_id, username };
+    let response = (StatusCode::OK, Json(UserResponse { user })).into_response();
+    Ok(with_session_cookie(response, &state, &token))
 }
 
 async fn setup_totp(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<TotpPasswordRequest>) -> Result<Json<TotpSetupResponse>, ApiError> {
