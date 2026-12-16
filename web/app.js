@@ -1616,6 +1616,8 @@
       conversations = [];
       if (messagePollTimer) clearInterval(messagePollTimer);
       messagePollTimer = null;
+      if (conversationPollTimer) clearInterval(conversationPollTimer);
+      conversationPollTimer = null;
       if (incomingCallTimer) clearInterval(incomingCallTimer);
       incomingCallTimer = null;
       await teardownCall(true);
