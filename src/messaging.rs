@@ -930,6 +930,9 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
     let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND cm.user_id=$2 AND cm.left_at IS NULL)")
         .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if !valid{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable."));}
+    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id<>$2 AND cm.left_at IS NULL JOIN user_blocks b ON (b.blocker_user_id=$2 AND b.blocked_user_id=cm.user_id) OR (b.blocked_user_id=$2 AND b.blocker_user_id=cm.user_id) WHERE m.id=$1)")
+        .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Une relation de blocage empêche cette réaction.")); }
     sqlx::query("INSERT INTO message_reactions(id,message_id,actor_user_id,actor_device_id,client_reaction_id,envelope) VALUES($1,$2,$3,$4,$1,$5)")
         .bind(input.id).bind(message_id).bind(user_id).bind(input.device_id).bind(envelope.clone()).execute(&state.pool).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Réaction déjà envoyée.")}else{ApiError::internal()})?;
     let created_at:String=sqlx::query_scalar("SELECT created_at::text FROM message_reactions WHERE id=$1")
