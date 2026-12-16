@@ -3,6 +3,7 @@ import {
   loadDeviceCryptoState,
   saveEncryptedSnapshot,
   getOrCreateDevicePassphrase,
+  setDevicePassphrase,
   createLocalMessageVault,
 } from "./crypto-storage.js";
 
@@ -114,6 +115,7 @@ export async function initializeCrypto(accountId, request) {
         localState.identity,
       );
       passphrase = legacyPassphrase;
+      await setDevicePassphrase(accountId, deviceId, legacyPassphrase);
     }
     try {
       await request("/api/devices/" + encodeURIComponent(deviceId) + "/bind", {
