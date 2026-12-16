@@ -852,10 +852,17 @@ async fn accept_group_invitation(
     let user_id = current_user(&state, &headers).await?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let row = sqlx::query(
-        "SELECT conversation_id FROM group_invitations WHERE id=$1 AND invitee_user_id=$2 AND status='pending' AND expires_at>NOW() FOR UPDATE"
+        "SELECT conversation_id,inviter_user_id FROM group_invitations WHERE id=$1 AND invitee_user_id=$2 AND status='pending' AND expires_at>NOW() FOR UPDATE"
     ).bind(invitation_id).bind(user_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
       .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Invitation introuvable, expirée ou déjà traitée."))?;
     let conversation_id: Uuid = row.try_get("conversation_id").map_err(|_| ApiError::internal())?;
+    let inviter_id: Uuid = row.try_get("inviter_user_id").map_err(|_| ApiError::internal())?;
+    let blocked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_user_id=$1 AND blocked_user_id=$2) OR (blocker_user_id=$2 AND blocked_user_id=$1))"
+    ).bind(user_id).bind(inviter_id).fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    if blocked {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "Vous ne pouvez pas rejoindre ce groupe en raison d'un blocage."));
+    }
     sqlx::query(
         "INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'member') ON CONFLICT(conversation_id,user_id) DO UPDATE SET left_at=NULL,joined_at=NOW(),role='member'"
     ).bind(conversation_id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
