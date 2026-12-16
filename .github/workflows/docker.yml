@@ -113,7 +113,8 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: lauwk_session=$login_token" | jq -e --arg username "$username" '.user.username == $username'
       - name: Verify private conversations, message operations and encrypted attachments
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'echo "SMOKE FAILURE line $LINENO: $BASH_COMMAND" >&2' ERR
           origin='https://lauwk.voxy-bot.xyz'
           password="C1-ci-'quoted-password-2026"
           register_account() {
