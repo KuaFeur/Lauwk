@@ -1,5 +1,5 @@
 use openmls::prelude::{
-    tls_codec::{DeserializeBytes, Serialize},
+    tls_codec::{DeserializeBytes, Serialize, VLBytes},
     BasicCredential, Ciphersuite, CredentialType, CredentialWithKey, Extensions, GroupId, KeyPackage,
     KeyPackageIn, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn,
     MlsMessageIn, ProcessedMessageContent, ProcessedWelcome, ProtocolVersion,
@@ -147,9 +147,9 @@ impl LauwkCryptoState {
         if credential.credential_type() != CredentialType::Basic {
             return Err(JsValue::from_str("Only BasicCredential identities are accepted"));
         }
-        let basic_credential = credential.deserialized::<BasicCredential>()
-            .map_err(|error| JsValue::from_str(&format!("invalid BasicCredential: {error:?}")))?;
-        if basic_credential.identity() != expected_identity {
+        let basic_identity = VLBytes::tls_deserialize_exact_bytes(credential.serialized_content())
+            .map_err(|error| JsValue::from_str(&format!("invalid BasicCredential identity: {error:?}")))?;
+        if basic_identity.as_slice() != expected_identity.as_slice() {
             return Err(JsValue::from_str("KeyPackage identity does not match the account and device being invited"));
         }
         let signer = self.signer()?;
@@ -225,7 +225,7 @@ impl LauwkCryptoState {
         match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(message) => Ok(message.into_bytes()),
             ProcessedMessageContent::StagedCommitMessage(commit) => {
-                group.merge_staged_commit(&self.provider, *commit).await
+                group.merge_staged_commit(&self.provider, *commit)
                     .map_err(|error| JsValue::from_str(&format!("merge received MLS commit: {error:?}")))?;
                 Ok(Vec::new())
             }
