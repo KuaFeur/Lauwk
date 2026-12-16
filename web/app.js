@@ -374,6 +374,109 @@
     });
   }
 
+  function b64urlToBuffer(value) {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+    const binary = atob(padded);
+    return Uint8Array.from(binary, char => char.charCodeAt(0));
+  }
+
+  function bufferToB64url(value) {
+    const bytes = new Uint8Array(value);
+    let binary = "";
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function credentialPayload(credential, registration) {
+    const response = {
+      clientDataJSON: bufferToB64url(credential.response.clientDataJSON)
+    };
+    if (registration) {
+      response.attestationObject = bufferToB64url(credential.response.attestationObject);
+      if (credential.response.getTransports) response.transports = credential.response.getTransports();
+    } else {
+      response.authenticatorData = bufferToB64url(credential.response.authenticatorData);
+      response.signature = bufferToB64url(credential.response.signature);
+      response.userHandle = credential.response.userHandle ? bufferToB64url(credential.response.userHandle) : null;
+    }
+    return { id: credential.id, rawId: bufferToB64url(credential.rawId), type: credential.type, response };
+  }
+
+  async function createPasskey() {
+    if (!window.PublicKeyCredential || !navigator.credentials?.create) throw new Error("Les clés d’accès ne sont pas prises en charge par ce navigateur.");
+    const started = await request("/api/auth/passkeys/register/start", { method: "POST", body: JSON.stringify({}) });
+    const options = started.options.publicKey;
+    options.challenge = b64urlToBuffer(options.challenge);
+    options.user.id = b64urlToBuffer(options.user.id);
+    (options.excludeCredentials || []).forEach(item => { item.id = b64urlToBuffer(item.id); });
+    const credential = await navigator.credentials.create({ publicKey: options });
+    if (!credential) throw new Error("Enregistrement annulé.");
+    await request("/api/auth/passkeys/register/finish", {
+      method: "POST",
+      body: JSON.stringify({ challenge_id: started.challenge_id, credential: credentialPayload(credential, true) })
+    });
+  }
+
+  async function authenticateWithPasskey() {
+    if (!window.PublicKeyCredential || !navigator.credentials?.get) throw new Error("Les clés d’accès ne sont pas prises en charge par ce navigateur.");
+    const username = $("#login-username").value.trim();
+    if (!username) throw new Error("Saisissez d’abord votre pseudonyme.");
+    const started = await request("/api/auth/passkeys/auth/start", {
+      method: "POST", body: JSON.stringify({ username })
+    });
+    const options = started.options.publicKey;
+    options.challenge = b64urlToBuffer(options.challenge);
+    (options.allowCredentials || []).forEach(item => { item.id = b64urlToBuffer(item.id); });
+    const credential = await navigator.credentials.get({ publicKey: options });
+    if (!credential) throw new Error("Authentification annulée.");
+    const result = await request("/api/auth/passkeys/auth/finish", {
+      method: "POST",
+      body: JSON.stringify({ challenge_id: started.challenge_id, credential: credentialPayload(credential, false) })
+    });
+    showAccount(result.user);
+  }
+
+  async function openPasskeysDialog() {
+    $("#settings-dialog-title").textContent = "Clés d’accès";
+    const content = $("#settings-dialog-content");
+    content.replaceChildren();
+    const add = document.createElement("button");
+    add.type = "button"; add.className = "primary-button"; add.textContent = "Ajouter une clé d’accès";
+    const status = document.createElement("p");
+    const list = document.createElement("div");
+    content.append(add, status, list);
+    settingsDialog.showModal();
+    async function refresh() {
+      list.replaceChildren();
+      try {
+        const keys = await request("/api/auth/passkeys");
+        if (!keys.length) status.textContent = "Aucune clé d’accès enregistrée.";
+        else status.textContent = "";
+        keys.forEach(key => {
+          const row = document.createElement("section"); row.className = "setting-row";
+          const label = document.createElement("strong"); label.textContent = key.label || "Clé d’accès";
+          const date = document.createElement("span"); date.textContent = new Date(key.created_at).toLocaleString("fr-FR");
+          const remove = document.createElement("button"); remove.type = "button"; remove.className = "danger-button"; remove.textContent = "Supprimer";
+          remove.addEventListener("click", async () => {
+            if (!window.confirm("Supprimer cette clé d’accès ?")) return;
+            remove.disabled = true;
+            try { await request("/api/auth/passkeys/" + encodeURIComponent(key.id), { method: "DELETE" }); await refresh(); }
+            catch (error) { status.textContent = error.message; remove.disabled = false; }
+          });
+          row.append(label, date, remove); list.append(row);
+        });
+      } catch (error) { status.textContent = error.message; }
+    }
+    add.addEventListener("click", async () => {
+      add.disabled = true; status.textContent = "Enregistrement de la clé…";
+      try { await createPasskey(); status.textContent = "Clé d’accès ajoutée."; await refresh(); }
+      catch (error) { status.textContent = error.message; }
+      finally { add.disabled = false; }
+    });
+    await refresh();
+  }
+
   function openSettingsDialog(title, body) {
     $("#settings-dialog-title").textContent = title;
     const content = $("#settings-dialog-content");
@@ -443,7 +546,13 @@
   $("#attach-button").addEventListener("click", () => openSettingsDialog("Pièces jointes", "L’envoi de fichiers jusqu’à 500 Mo sera activé lorsque le chiffrement des pièces jointes et le transfert seront reliés à cette interface."));
   $("#edit-profile-button").addEventListener("click", openProfileEditor);
   $("#edit-avatar-button").addEventListener("click", openProfileEditor);
-  $("#passkey-button").addEventListener("click", () => openSettingsDialog("Clés d’accès", "La gestion des passkeys n’est pas encore intégrée. Aucune clé ne peut être créée depuis cette version."));
+  $("#passkey-button").addEventListener("click", openPasskeysDialog);
+  $("#passkey-login-button").addEventListener("click", async () => {
+    const button = $("#passkey-login-button"); button.disabled = true; showAuthStatus("");
+    try { await authenticateWithPasskey(); }
+    catch (error) { showAuthStatus(error.message); }
+    finally { button.disabled = false; }
+  });
   async function openTwoFactorDialog() {
     $("#settings-dialog-title").textContent = "Authentification à deux facteurs";
     const content = $("#settings-dialog-content");
