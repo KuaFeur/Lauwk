@@ -6,6 +6,9 @@ license = "MIT"
 publish = false
 description = "Isolated OpenMLS post-quantum protocol feasibility tests for Lauwk"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 argon2 = "0.5.3"
 chacha20poly1305 = "0.10.1"
