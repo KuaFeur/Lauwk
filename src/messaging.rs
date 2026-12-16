@@ -1010,7 +1010,7 @@ async fn create_call(State(state): State<MessagingState>, headers: HeaderMap, Js
 
 async fn list_incoming_calls(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<IncomingCallItem>>, ApiError> {
     let _ = sqlx::query("UPDATE calls SET status='missed',ended_at=NOW() WHERE status='ringing' AND created_at<NOW()-INTERVAL '90 seconds'").execute(&state.pool).await;
-    let user_id = current_account(&state, &headers).await?.0;
+    let user_id = current_user(&state, &headers).await?;
     let rows = sqlx::query("SELECT c.id,c.conversation_id,c.caller_user_id,u.username AS caller_username,c.call_type,c.created_at::text AS created_at FROM calls c JOIN users u ON u.id=c.caller_user_id WHERE c.callee_user_id=$1 AND c.status='ringing' AND c.created_at>NOW()-INTERVAL '90 seconds' ORDER BY c.created_at DESC LIMIT 5")
         .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
     let items = rows.into_iter().map(|r| Ok(IncomingCallItem {
