@@ -891,8 +891,19 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
         .bind(user_id).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Envoi impossible dans cette conversation en raison d'un blocage.")); }
     require_device(&state,user_id,input.device_id,&headers).await?;
-    if input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
+    if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
+    if let Some(target_device_id) = input.recipient_device_id {
+        if envelope.get(..5) != Some(&[0x4c, 0x57, 0x4b, 0x31, 0x03]) {
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une invitation d’appareil doit contenir un Welcome MLS."));
+        }
+        let target_valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices d JOIN conversation_members cm ON cm.user_id=d.user_id AND cm.conversation_id=$1 AND cm.left_at IS NULL WHERE d.id=$2 AND d.revoked_at IS NULL AND d.id<>$3)")
+            .bind(conversation_id).bind(target_device_id).bind(input.device_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+        if !target_valid { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Appareil destinataire invalide pour cette conversation.")); }
+        let lock_valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversation_device_join_locks WHERE conversation_id=$1 AND locked_by_device_id=$2 AND expires_at>NOW())")
+            .bind(conversation_id).bind(input.device_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+        if !lock_valid { return Err(ApiError::new(StatusCode::CONFLICT, "Verrou d’invitation d’appareil absent ou expiré.")); }
+    }
     if let Some(reply)=input.reply_to_message_id{
         let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages WHERE id=$1 AND conversation_id=$2 AND deleted_at IS NULL)")
             .bind(reply).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
@@ -909,18 +920,26 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
             .bind(attachment_id).bind(conversation_id).bind(user_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::internal())?;
         if !valid{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Pièce jointe invalide ou non finalisée."));}
     }
-    let inserted=sqlx::query("INSERT INTO encrypted_messages(id,conversation_id,sender_user_id,sender_device_id,client_message_id,protocol_version,envelope,reply_to_message_id) VALUES($1,$2,$3,$4,$1,$5,$6,$7) ON CONFLICT(sender_device_id,client_message_id) DO NOTHING")
-        .bind(input.id).bind(conversation_id).bind(user_id).bind(input.device_id).bind(input.protocol_version).bind(envelope.clone()).bind(input.reply_to_message_id)
+    let inserted=sqlx::query("INSERT INTO encrypted_messages(id,conversation_id,sender_user_id,sender_device_id,client_message_id,protocol_version,envelope,reply_to_message_id,recipient_device_id) VALUES($1,$2,$3,$4,$1,$5,$6,$7,$8) ON CONFLICT(sender_device_id,client_message_id) DO NOTHING")
+        .bind(input.id).bind(conversation_id).bind(user_id).bind(input.device_id).bind(input.protocol_version).bind(envelope.clone()).bind(input.reply_to_message_id).bind(input.recipient_device_id)
         .execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     if inserted.rows_affected()==0{return Err(ApiError::new(StatusCode::CONFLICT,"Ce message a déjà été envoyé."));}
     for attachment_id in &input.attachment_ids{
         sqlx::query("INSERT INTO message_attachments(message_id,attachment_id) VALUES($1,$2)")
             .bind(input.id).bind(attachment_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     }
+    sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+        .bind(conversation_id).bind(input.device_id).bind(user_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    if let Some(target_device_id) = input.recipient_device_id {
+        let target_user_id: Uuid = sqlx::query_scalar("SELECT user_id FROM devices WHERE id=$1")
+            .bind(target_device_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::internal())?;
+        sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+            .bind(conversation_id).bind(target_device_id).bind(target_user_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    }
     sqlx::query("UPDATE conversations SET updated_at=NOW() WHERE id=$1").bind(conversation_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     tx.commit().await.map_err(|_|ApiError::internal())?;
     let created_at:String=sqlx::query_scalar("SELECT created_at::text FROM encrypted_messages WHERE id=$1").bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
-    Ok((StatusCode::CREATED,Json(MessageItem{id:input.id,sender_user_id:user_id,sender_device_id:input.device_id,protocol_version:input.protocol_version,envelope:URL_SAFE_NO_PAD.encode(envelope),reply_to_message_id:input.reply_to_message_id,attachment_ids:input.attachment_ids,created_at,edited_at:None,deleted:false})))
+    Ok((StatusCode::CREATED,Json(MessageItem{id:input.id,sender_user_id:user_id,sender_device_id:input.device_id,protocol_version:input.protocol_version,envelope:URL_SAFE_NO_PAD.encode(envelope),reply_to_message_id:input.reply_to_message_id,attachment_ids:input.attachment_ids,recipient_device_id:input.recipient_device_id,created_at,edited_at:None,deleted:false})))
 }
 
 async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<Uuid>,headers:HeaderMap,Json(input):Json<EditMessageRequest>)->Result<StatusCode,ApiError>{
