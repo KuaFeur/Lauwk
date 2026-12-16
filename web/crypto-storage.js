@@ -78,6 +78,60 @@ function createTransaction(database, storeName, mode) {
 }
 
 /**
+ * Provision a device-local secret without asking the user for a technical passphrase.
+ * The secret is wrapped by a non-extractable WebCrypto key stored by the browser.
+ * It never leaves this origin or the browser's IndexedDB.
+ */
+export async function getOrCreateDevicePassphrase(accountId, deviceId) {
+  const key = storageKey(accountId, deviceId) + ":device-passphrase";
+  if (!globalThis.crypto?.subtle) throw new Error("WebCrypto is unavailable in this browser.");
+  const database = await openDatabase();
+  const read = createTransaction(database, VAULT_STORE, "readonly");
+  const readDone = transactionResult(read);
+  let record = await requestResult(read.objectStore(VAULT_STORE).get(key));
+  await readDone;
+
+  if (!record) {
+    const secret = crypto.getRandomValues(new Uint8Array(32));
+    const wrappingKey = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
+    );
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, secret);
+    const candidate = { version: 1, wrappingKey, iv, ciphertext };
+    const write = createTransaction(database, VAULT_STORE, "readwrite");
+    const writeDone = transactionResult(write);
+    const store = write.objectStore(VAULT_STORE);
+    const current = await requestResult(store.get(key));
+    if (!current) {
+      store.put(candidate, key);
+      record = candidate;
+    } else {
+      record = current;
+    }
+    await writeDone;
+  }
+
+  if (record.version !== 1 || !record.wrappingKey || !record.iv || !record.ciphertext) {
+    throw new Error("Le secret local de cet appareil est invalide.");
+  }
+  let secret;
+  try {
+    secret = new Uint8Array(await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: new Uint8Array(record.iv) },
+      record.wrappingKey,
+      record.ciphertext
+    ));
+  } catch {
+    throw new Error("Impossible de déverrouiller les clés locales de cet appareil.");
+  }
+  if (secret.byteLength !== 32) throw new Error("Le secret local de cet appareil est invalide.");
+  let binary = "";
+  for (const byte of secret) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+
+/**
  * Load an encrypted OpenMLS state snapshot for one account/device pair.
  * Returns null when this browser has no local state for that device.
  */
