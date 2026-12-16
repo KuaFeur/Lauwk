@@ -69,7 +69,7 @@ A session is bound to one device for messaging writes. Revoked devices cannot pu
 
 The browser creates or reuses a direct MLS conversation with each invitee and sends the invitation card as encrypted application content. The card identifies the group, inviter and invitation ID and includes a **Rejoindre le groupe** action. The server validates the invitation against the authenticated invitee before adding membership. The owner client then adds the invitee's active devices to the MLS group and sends targeted Welcome messages. The inbox refresh process retries pending device joins while the inviter is online.
 
-An invitation is not membership. Declined invitations can be reissued; invitations expire after 14 days. Blocks are checked both when an invitation is created and when it is accepted. Groups are capped at 100 active members plus pending invitations.
+An invitation is not membership. Declined invitations can be reissued; invitations expire after 14 days. Blocks are checked both when an invitation is created and when it is accepted. Groups are capped at 100 combined active members and pending invitations.
 
 ### Messages
 
