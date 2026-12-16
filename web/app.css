@@ -63,3 +63,12 @@ body{min-height:100svh}button,input{font:inherit}button{color:inherit;cursor:poi
 .call-history-item span:not(.material-symbols-rounded){font-size:11px;color:var(--muted)}
 .call-actions{display:flex;justify-content:center;gap:12px;padding-top:20px}
 #remote-audio{width:100%}
+
+.message-list{display:flex;flex-direction:column;gap:12px;min-height:100%;padding:22px;overflow-y:auto;scroll-behavior:smooth}
+.message-bubble{align-self:flex-start;max-width:min(76%,620px);padding:11px 14px;border:1px solid var(--line);border-radius:14px 14px 14px 4px;background:var(--surface);box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.message-bubble.own{align-self:flex-end;border-color:color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:14px 14px 4px 14px;background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+.message-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.55;color:var(--text)}
+.message-deleted{margin:0;color:var(--muted);font-size:12px;font-style:italic}
+.message-meta{display:block;margin-top:7px;color:var(--muted);font-size:9px;text-align:right}
+.crypto-status{margin:10px 18px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:11px}
+@media(max-width:720px){.message-list{padding:16px}.message-bubble{max-width:88%}}
