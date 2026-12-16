@@ -853,7 +853,7 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant de modifier un message."))?;
     require_device(&state, user_id, device_id, &headers).await?;
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
-    if input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
+    if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let result=sqlx::query("UPDATE encrypted_messages m SET envelope=$1,protocol_version=$2,sender_device_id=$5,edited_at=NOW() WHERE m.id=$3 AND m.sender_user_id=$4 AND m.deleted_at IS NULL AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$4 AND cm.left_at IS NULL)")
         .bind(envelope).bind(input.protocol_version).bind(message_id).bind(user_id).bind(device_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou modification non autorisée."));}
