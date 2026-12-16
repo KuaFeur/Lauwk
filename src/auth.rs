@@ -23,7 +23,8 @@ use uuid::Uuid;
 use url::Url;
 use webauthn_rs::prelude::*;
 
-const SESSION_COOKIE: &str = "lauwk_session";
+const SESSION_COOKIE: &str = "__Host-lauwk_session";
+const DEV_SESSION_COOKIE: &str = "lauwk_session_dev";
 const SESSION_SECONDS: i64 = 30 * 24 * 60 * 60;
 const PASSWORD_MIN_BYTES: usize = 12;
 const PASSWORD_MAX_BYTES: usize = 1024;
@@ -375,11 +376,12 @@ async fn login(
         let challenge_id = Uuid::new_v4();
         sqlx::query("INSERT INTO passkey_challenges(id,user_id,kind,state,expires_at) VALUES($1,$2,'login_totp','{}'::jsonb,NOW()+INTERVAL '5 minutes')")
             .bind(challenge_id).bind(user.id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
-        return Ok((StatusCode::ACCEPTED, Json(serde_json::json!({
+        let response = (StatusCode::ACCEPTED, Json(serde_json::json!({
             "two_factor_required": true,
             "challenge_id": challenge_id,
             "passkey_available": passkey_available
-        }))).into_response());
+        }))).into_response();
+        return Ok(clear_session_cookie(response, &state));
     }
 
     let token = create_session_token();
@@ -445,7 +447,7 @@ async fn verify_login_second_factor(
 
 async fn logout(State(state): State<AuthState>, headers: HeaderMap) -> Result<Response, ApiError> {
     require_same_origin(&state, &headers)?;
-    if let Some(token) = session_cookie(&headers) {
+    if let Some(token) = session_cookie(&headers, &state) {
         let token_hash = hash_session_token(token);
         sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
             .bind(token_hash)
@@ -454,19 +456,8 @@ async fn logout(State(state): State<AuthState>, headers: HeaderMap) -> Result<Re
             .map_err(|_| ApiError::internal())?;
     }
 
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    let mut cookie = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
-    if state.secure_cookie {
-        cookie.push_str("; Secure");
-    }
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&cookie).map_err(|_| ApiError::internal())?,
-    );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(response)
+    let response = StatusCode::NO_CONTENT.into_response();
+    Ok(clear_session_cookie(response, &state))
 }
 
 #[derive(Debug, Deserialize)]
@@ -485,7 +476,7 @@ async fn delete_account(
     if input.password.is_empty() || input.password.len() > PASSWORD_MAX_BYTES {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Mot de passe incorrect."));
     }
-    let token = session_cookie(&headers).ok_or(ApiError::new(
+    let token = session_cookie(&headers, &state).ok_or(ApiError::new(
         StatusCode::UNAUTHORIZED,
         "Authentification requise.",
     ))?;
@@ -593,17 +584,8 @@ async fn delete_account(
         .map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
 
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    let mut cookie = format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
-    if state.secure_cookie {
-        cookie.push_str("; Secure");
-    }
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&cookie).map_err(|_| ApiError::internal())?,
-    );
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    Ok(response)
+    let response = StatusCode::NO_CONTENT.into_response();
+    Ok(clear_session_cookie(response, &state))
 }
 
 
@@ -982,7 +964,7 @@ async fn delete_avatar(State(state): State<AuthState>, headers: HeaderMap) -> Re
 }
 
 async fn me(State(state): State<AuthState>, headers: HeaderMap) -> Result<Response, ApiError> {
-    let token = session_cookie(&headers).ok_or(ApiError::new(
+    let token = session_cookie(&headers, &state).ok_or(ApiError::new(
         StatusCode::UNAUTHORIZED,
         "Authentification requise.",
     ))?;
@@ -1131,21 +1113,35 @@ fn hash_session_token(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+fn session_cookie<'a>(headers: &'a HeaderMap, state: &AuthState) -> Option<&'a str> {
     let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    raw.split(';').find_map(|part| {
+    let expected = session_cookie_name(state);
+    let mut matching = raw.split(';').filter_map(|part| {
         let (name, value) = part.trim().split_once('=')?;
-        if name == SESSION_COOKIE && !value.is_empty() && value.len() <= 64 {
-            Some(value)
-        } else {
-            None
-        }
-    })
+        (name == expected).then_some(value)
+    });
+    let value = matching.next()?;
+    // Never choose arbitrarily between duplicate same-name cookies: older Path/Domain
+    // variants can otherwise authenticate the browser as a different account.
+    if matching.next().is_some() || value.is_empty() || value.len() > 64 { return None; }
+    Some(value)
+}
+
+fn session_cookie_name(state: &AuthState) -> &'static str {
+    if state.secure_cookie { SESSION_COOKIE } else { DEV_SESSION_COOKIE }
+}
+
+fn clear_session_cookie(mut response: Response, state: &AuthState) -> Response {
+    let cookie = format!("{}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{}", session_cookie_name(state), if state.secure_cookie { "; Secure" } else { "" });
+    response.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).expect("generated clearing cookie is valid"));
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 fn with_session_cookie(mut response: Response, state: &AuthState, token: &str) -> Response {
     let mut cookie = format!(
-        "{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Lax"
+        "{}={token}; Path=/; Max-Age={SESSION_SECONDS}; HttpOnly; SameSite=Lax",
+        session_cookie_name(state)
     );
     if state.secure_cookie {
         cookie.push_str("; Secure");
