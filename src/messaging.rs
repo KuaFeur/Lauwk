@@ -686,7 +686,7 @@ async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<U
         "INSERT INTO group_member_removal_events(id,conversation_id,removed_user_id,removed_device_id) \
          SELECT gen_random_uuid(),cd.conversation_id,cd.user_id,cd.device_id \
          FROM conversation_devices cd JOIN conversations c ON c.id=cd.conversation_id \
-         WHERE cd.device_id=$1 AND c.kind='group' \
+         WHERE cd.device_id=$1 AND c.kind IN ('direct','group') \
          ON CONFLICT(conversation_id,removed_device_id) DO NOTHING"
     ).bind(device_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_devices WHERE device_id=$1")
@@ -773,7 +773,7 @@ async fn group_member_removal_pending(state: &MessagingState, conversation_id: U
 async fn require_group_member(state: &MessagingState, user_id: Uuid, conversation_id: Uuid) -> Result<(), ApiError> {
     require_member(state, user_id, conversation_id).await?;
     let is_group: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=$1 AND kind='group')"
+        "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=$1 AND kind IN ('direct','group'))"
     ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     if is_group { Ok(()) } else { Err(ApiError::new(StatusCode::NOT_FOUND, "Groupe introuvable.")) }
 }
