@@ -268,19 +268,20 @@
     const ownDevices = await request("/api/devices");
     const targets = ownDevices
       .filter(device => device.id !== cryptoClient.deviceId)
-      .map(device => ({ device_id: device.id, bundle: device.bundle, username: currentUser.username }));
+      .map(device => ({ device_id: device.id, bundle: device.bundle, user_id: currentUser.id, username: currentUser.username }));
     for (const member of conversation.members || []) {
       if (member.user_id === currentUser.id) continue;
       const bundles = await request("/api/users/" + encodeURIComponent(member.username) + "/devices");
       if (!bundles.length) throw new Error("Aucun appareil sécurisé n’est enregistré pour " + member.username + ".");
-      bundles.forEach(bundle => targets.push({ device_id: bundle.device_id, bundle: bundle.bundle, username: member.username }));
+      bundles.forEach(bundle => targets.push({ device_id: bundle.device_id, bundle: bundle.bundle, user_id: member.user_id, username: member.username }));
     }
     const unique = [...new Map(targets.map(device => [device.device_id, device])).values()];
     if (!unique.length) throw new Error("Aucun autre appareil ne peut rejoindre cette conversation.");
     await cryptoClient.createGroup(conversation.id);
     for (const target of unique) {
       const keyPackage = cryptoClient.decodeBundle(target.bundle);
-      const { commit, welcome } = await cryptoClient.addMember(conversation.id, keyPackage);
+      const expectedIdentity = new TextEncoder().encode(target.user_id + ":" + target.device_id);
+      const { commit, welcome } = await cryptoClient.addMember(conversation.id, keyPackage, expectedIdentity);
       await sendProtocolEnvelope(conversation.id, "commit", commit);
       await cryptoClient.mergePendingCommit(conversation.id);
       await sendProtocolEnvelope(conversation.id, "welcome", welcome);
