@@ -1291,7 +1291,7 @@ mod tests {
 
     #[test]
     fn attachment_chunking_covers_the_500_mb_limit() {
-        let chunks = (MAX_ATTACHMENT as usize).div_ceil(CHUNK_SIZE);
+        let chunks = (MAX_ATTACHMENT_CIPHERTEXT as usize).div_ceil(CHUNK_SIZE);
         assert_eq!(chunks, 120);
         assert!(chunks <= 125);
         assert_eq!((CHUNK_SIZE * 2).div_ceil(CHUNK_SIZE), 2);
