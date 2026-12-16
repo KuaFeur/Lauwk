@@ -86,3 +86,10 @@ body{min-height:100svh}button,input{font:inherit}button{color:inherit;cursor:poi
 .message-reaction .material-symbols-rounded,.reaction-picker .material-symbols-rounded{font-size:14px}
 .reaction-picker{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--surface);width:max-content}
 .reaction-picker button{width:30px;padding:0}
+
+.attachment-card{display:flex;align-items:center;gap:11px;min-width:220px;max-width:100%;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
+.attachment-card>.material-symbols-rounded{font-size:23px;color:var(--muted)}
+.attachment-card>div{display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
+.attachment-card strong{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.attachment-card span:not(.material-symbols-rounded){color:var(--muted);font-size:9px}
+.attachment-card button{border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--surface);color:var(--text);font-size:10px;cursor:pointer}
