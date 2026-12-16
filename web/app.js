@@ -133,6 +133,8 @@
       $(selector).setAttribute("aria-label", "Profil de " + user.username);
     });
     showPage("discussions");
+    $("#create-crypto-hint").hidden = false;
+    $("#create-crypto-hint").querySelector("span:last-child").textContent = "Préparation sécurisée de cet appareil…";
     await loadProfile();
     $("#crypto-status").hidden = true;
     try {
@@ -140,10 +142,12 @@
       cryptoClient = await initializeCrypto(user.id, request);
       if (cryptoClient) {
         $("#crypto-status").hidden = true;
+        $("#create-crypto-hint").hidden = true;
         await loadConversations();
       } else {
         $("#crypto-status").hidden = false;
         $("#crypto-status").textContent = "Impossible de préparer cet appareil pour vos discussions.";
+        $("#create-crypto-hint").querySelector("span:last-child").textContent = "La préparation sécurisée a échoué. Reconnectez-vous pour réessayer.";
         conversations = [];
         renderConversationList();
       }
@@ -151,6 +155,7 @@
       cryptoClient = null;
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Impossible de préparer cet appareil : " + error.message;
+      $("#create-crypto-hint").querySelector("span:last-child").textContent = "Préparation impossible : " + error.message;
       conversations = [];
       renderConversationList();
     }
