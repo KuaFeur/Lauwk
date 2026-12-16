@@ -342,7 +342,73 @@
   $("#edit-profile-button").addEventListener("click", () => openSettingsDialog("Modifier le profil", "La modification du pseudonyme et de la photo de profil nécessite encore son API dédiée."));
   $("#passkey-button").addEventListener("click", () => openSettingsDialog("Clés d’accès", "La gestion des passkeys n’est pas encore intégrée. Aucune clé ne peut être créée depuis cette version."));
   $("#twofa-button").addEventListener("click", () => openSettingsDialog("Authentification à deux facteurs", "La configuration OTP et la liaison d’une passkey comme second facteur ne sont pas encore disponibles."));
-  $("#devices-button").addEventListener("click", () => openSettingsDialog("Appareils connectés", "La révocation des appareils existe côté API, mais l’enregistrement cryptographique et l’interface de gestion ne sont pas encore reliés."));
+  async function openDevicesDialog() {
+    $("#settings-dialog-title").textContent = "Appareils connectés";
+    const content = $("#settings-dialog-content");
+    content.replaceChildren();
+    const status = document.createElement("p");
+    status.textContent = "Chargement des appareils…";
+    content.append(status);
+    settingsDialog.showModal();
+
+    try {
+      const devices = await request("/api/devices");
+      content.replaceChildren();
+      if (!devices.length) {
+        const empty = document.createElement("p");
+        empty.textContent = "Aucun appareil cryptographique actif n’est associé à ce compte.";
+        content.append(empty);
+        return;
+      }
+
+      devices.forEach(device => {
+        const row = document.createElement("section");
+        row.className = "setting-row";
+        const details = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = device.label || "Appareil sans nom";
+        const metadata = document.createElement("span");
+        const created = new Date(device.created_at);
+        metadata.textContent = "Ajouté le " + (Number.isNaN(created.getTime()) ? "date inconnue" : created.toLocaleString("fr-FR")) + " · " + device.id.slice(0, 8);
+        details.append(title, metadata);
+
+        const revoke = document.createElement("button");
+        revoke.type = "button";
+        revoke.className = "danger-button";
+        revoke.textContent = "Révoquer";
+        revoke.addEventListener("click", async () => {
+          if (!window.confirm("Révoquer cet appareil ? Ses sessions seront immédiatement invalidées et il ne pourra plus accéder aux conversations.")) return;
+          revoke.disabled = true;
+          try {
+            await request("/api/devices/" + encodeURIComponent(device.id), { method: "DELETE" });
+            row.remove();
+            if (!content.querySelector(".setting-row")) {
+              const empty = document.createElement("p");
+              empty.textContent = "Aucun appareil cryptographique actif.";
+              content.append(empty);
+            }
+            request("/api/auth/me").catch(() => {
+              appView.hidden = true;
+              authView.hidden = false;
+              currentUser = null;
+              setAuthTab("login");
+              showAuthStatus("Cet appareil a été révoqué. Reconnectez-vous depuis un appareil autorisé.");
+            });
+          } catch (error) {
+            revoke.disabled = false;
+            openSettingsDialog("Révocation impossible", error.message);
+          }
+        });
+        row.append(details, revoke);
+        content.append(row);
+      });
+    } catch (error) {
+      content.replaceChildren();
+      const message = document.createElement("p");
+      message.textContent = error.message;
+      content.append(message);
+    }
+  }
   $("#blocked-button").addEventListener("click", () => openSettingsDialog("Comptes bloqués", "La gestion des comptes bloqués nécessite encore son API et son interface."));
   $("#delete-account-button").addEventListener("click", () => openSettingsDialog("Supprimer le compte", "La suppression définitive et l’anonymisation des anciennes conversations doivent être implémentées côté serveur avant d’activer cette action."));
   $("#logout-button").addEventListener("click", logout);
