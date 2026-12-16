@@ -500,6 +500,11 @@ async fn delete_account(
         .execute(&mut *tx)
         .await
         .map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM call_signals WHERE call_id IN (SELECT id FROM calls WHERE caller_user_id=$1 OR callee_user_id=$1)")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
 
     let mut response = StatusCode::NO_CONTENT.into_response();
