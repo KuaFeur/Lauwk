@@ -270,7 +270,7 @@
       // Deliver accepted group-member Welcomes while the inviter is online,
       // without requiring them to reopen each group manually.
       for (const conversation of conversations) {
-        if (conversation.kind !== "group" || !cryptoClient.hasGroup(conversation.id)) continue;
+        if (!cryptoClient.hasGroup(conversation.id)) continue;
         try {
           await processPendingMemberRemovals(conversation);
         } catch (error) {
@@ -278,6 +278,7 @@
           $("#crypto-status").textContent = "Renouvellement cryptographique du groupe en attente : " + error.message;
           continue;
         }
+        if (conversation.kind !== "group") continue;
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser?.id);
         if (ownMembership?.role !== "owner") continue;
         try { await invitePendingDevices(conversation); } catch {}
@@ -314,7 +315,7 @@
 
   async function processPendingMemberRemovals(conversation) {
     const client = cryptoClient;
-    if (!client || conversation.kind !== "group" || !client.hasGroup(conversation.id)) return false;
+    if (!client || !client.hasGroup(conversation.id)) return false;
     const base = "/api/conversations/" + encodeURIComponent(conversation.id) + "/member-removals";
     let claimed = false;
     try {
