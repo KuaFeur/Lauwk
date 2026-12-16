@@ -218,6 +218,10 @@ if [[ "$TURN_ENABLED" == "true" ]]; then
   TURN_ARGS=(
     --no-cli
     --fingerprint
+    --user-quota=12
+    --total-quota=1200
+    --no-multicast-peers
+    --no-loopback-peers
     --use-auth-secret
     "--static-auth-secret=$TURN_SHARED_SECRET"
     "--realm=$TURN_REALM"
