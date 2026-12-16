@@ -128,7 +128,7 @@ export async function getOrCreateDevicePassphrase(accountId, deviceId) {
   if (secret.byteLength !== 32) throw new Error("Le secret local de cet appareil est invalide.");
   let binary = "";
   for (const byte of secret) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
 }
 
 /**
