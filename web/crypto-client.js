@@ -151,8 +151,8 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       await persist();
       return result;
     },
-    async addMember(conversationId, keyPackage) {
-      const result = state.add_member(uuidBytes(conversationId), keyPackage);
+    async addMember(conversationId, keyPackage, expectedIdentity) {
+      const result = state.add_member(uuidBytes(conversationId), keyPackage, new Uint8Array(expectedIdentity));
       await persist();
       return {
         commit: new Uint8Array(result.commit),
