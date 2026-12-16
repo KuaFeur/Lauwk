@@ -10,6 +10,18 @@ body{min-height:100svh}button,input{font:inherit}button{color:inherit;cursor:poi
 .auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--bg);border-radius:11px}.auth-tab{height:39px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:12px}.auth-tab.active{background:var(--surface-3);color:var(--text)}
 .auth-form{display:flex;flex-direction:column;margin-top:24px}.auth-form label,.modal-card label{margin:13px 0 7px;font-size:11px;font-weight:550;color:#c5d0c8}.auth-form input,.modal-card input{height:48px;min-width:0;width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 13px;color:var(--text);outline:none;font-size:12px}.auth-form input:focus,.modal-card input:focus,.search-wrap:focus-within{border-color:rgba(197,232,206,.5);box-shadow:0 0 0 3px rgba(197,232,206,.07)}
 .auth-form input::placeholder,.modal-card input::placeholder{color:var(--subtle)}.field-help{margin:7px 0 0;color:var(--muted);font-size:10px}
+.button-spinner{width:15px;height:15px;flex:none;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:button-spin .7s linear infinite}
+.primary-button.is-loading,.outline-button.is-loading{justify-content:center;gap:10px;cursor:progress;filter:saturate(.82)}
+.primary-button.is-loading:hover{transform:none}
+.auth-form[hidden]{display:none}
+.auth-form:not([hidden]){animation:auth-step-in .24s cubic-bezier(.2,.7,.2,1) both}
+.auth-card{animation:auth-card-in .42s cubic-bezier(.2,.7,.2,1) both}
+.notice:not([hidden]){animation:notice-in .2s ease-out both}
+@keyframes button-spin{to{transform:rotate(360deg)}}
+@keyframes auth-card-in{from{opacity:0;transform:translateY(12px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes auth-step-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@keyframes notice-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.button-spinner{animation-duration:1.8s}.auth-card,.auth-form:not([hidden]),.notice:not([hidden]){animation:none}}
 .primary-button{min-height:47px;margin-top:22px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;border:0;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:650;transition:filter .15s,transform .15s}.primary-button:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px)}.primary-button .material-symbols-rounded{font-size:19px}.primary-button.compact{width:max-content;min-height:43px;margin-top:20px}
 .auth-legal{margin:22px 0 0;color:var(--subtle);font-size:10px;line-height:1.8}.auth-legal a{text-decoration-color:var(--subtle);text-underline-offset:3px}.auth-footer{margin:28px 0 0;color:var(--subtle);font-size:9px;letter-spacing:.18em}.auth-footer span{padding:0 6px}
 .notice{margin-top:16px;padding:10px 12px;border:1px solid rgba(255,180,169,.25);border-radius:9px;color:var(--danger);font-size:11px}.notice.success{border-color:rgba(197,232,206,.25);color:var(--accent)}
