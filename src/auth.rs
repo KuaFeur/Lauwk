@@ -515,6 +515,12 @@ async fn delete_account(
         .map_err(|_| ApiError::internal())?;
     sqlx::query("UPDATE group_invitations SET status='revoked',responded_at=NOW() WHERE (inviter_user_id=$1 OR invitee_user_id=$1) AND status='pending'")
         .bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query(
+        "UPDATE conversations c SET created_by=(SELECT cm.user_id FROM conversation_members cm WHERE cm.conversation_id=c.id AND cm.user_id<>$1 AND cm.left_at IS NULL ORDER BY cm.joined_at,cm.user_id LIMIT 1) WHERE c.kind='group' AND c.created_by=$1 AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=c.id AND cm.user_id<>$1 AND cm.left_at IS NULL)"
+    ).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    sqlx::query(
+        "UPDATE conversation_members cm SET role='owner' FROM conversations c WHERE c.id=cm.conversation_id AND c.kind='group' AND c.created_by=cm.user_id AND c.created_by<>$1 AND cm.left_at IS NULL"
+    ).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("UPDATE conversation_members SET left_at=COALESCE(left_at,NOW()) WHERE user_id=$1")
         .bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     sqlx::query("DELETE FROM conversation_devices WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1)")
