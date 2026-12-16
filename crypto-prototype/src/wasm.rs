@@ -191,6 +191,25 @@ impl LauwkCryptoState {
         commit.to_bytes().map_err(|error| JsValue::from_str(&format!("remove commit encoding: {error:?}")))
     }
 
+    pub fn has_pending_commit(&self, conversation_id: Vec<u8>) -> Result<bool, JsValue> {
+        let group_id = checked_group_id(&conversation_id)?;
+        let group = MlsGroup::load(self.provider.storage(), &group_id)
+            .map_err(|error| JsValue::from_str(&format!("load MLS group: {error:?}")))?
+            .ok_or_else(|| JsValue::from_str("MLS group not found"))?;
+        Ok(group.pending_commit().is_some())
+    }
+
+    /// Discard a locally staged commit only when it has not been delivered.
+    pub fn clear_pending_commit(&self, conversation_id: Vec<u8>) -> Result<(), JsValue> {
+        let group_id = checked_group_id(&conversation_id)?;
+        let mut group = MlsGroup::load(self.provider.storage(), &group_id)
+            .map_err(|error| JsValue::from_str(&format!("load MLS group: {error:?}")))?
+            .ok_or_else(|| JsValue::from_str("MLS group not found"))?;
+        group.clear_pending_commit(self.provider.storage())
+            .map_err(|error| JsValue::from_str(&format!("clear pending MLS commit: {error:?}")))?;
+        Ok(())
+    }
+
     /// Merge a previously sent add/remove-member commit after the delivery service accepted it.
     pub fn merge_pending_commit(&self, conversation_id: Vec<u8>) -> Result<(), JsValue> {
         let group_id = checked_group_id(&conversation_id)?;
