@@ -1377,6 +1377,10 @@
       status.textContent = "Suppression en cours…";
       try {
         await request("/api/auth/account", { method: "DELETE", body: JSON.stringify({ password: password.value }) });
+        if (currentUser) {
+          const { deleteAccountSnapshots } = await import("./crypto-storage.js");
+          await deleteAccountSnapshots(currentUser.id);
+        }
         currentUser = null;
         conversations = [];
         appView.hidden = true;
