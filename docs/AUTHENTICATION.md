@@ -69,7 +69,7 @@ Account deletion requires password confirmation and, when TOTP is enabled, a val
 - Revokes sessions and devices and removes public KeyPackages.
 - Removes passkeys, pending WebAuthn challenges, avatar data and TOTP secrets.
 - Ends active calls and removes call signalling.
-- Revokes pending group invitations and removes active conversation/device membership.
+- Revokes pending group invitations, transfers ownership of groups to the earliest remaining active member and removes the deleted account's active conversation/device membership.
 - Releases the original pseudonym for reuse.
 
 Old messages and conversation records remain as ciphertext/history for the other participants. A later account reusing the same pseudonym receives a new UUID and does not inherit the previous account's conversations or device keys. The UI displays deleted identities as “Utilisateur inconnu” where a former participant is referenced.
