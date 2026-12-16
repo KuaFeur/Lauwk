@@ -1132,8 +1132,8 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     let pending_member_removal = group_member_removal_pending(&state, conversation_id).await?;
     if pending_member_removal {
         let claimed_by_this_device: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL AND claimed_by_device_id=$2 AND claim_expires_at>NOW())"
-        ).bind(conversation_id).bind(input.device_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+            "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE id=$3 AND conversation_id=$1 AND processed_at IS NULL AND claimed_by_device_id=$2 AND claim_expires_at>NOW())"
+        ).bind(conversation_id).bind(input.device_id).bind(input.id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
         let is_commit = envelope.get(..5) == Some(&[0x4c, 0x57, 0x4b, 0x31, 0x02][..]);
         if !claimed_by_this_device || !is_commit {
             return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant tout nouvel envoi."));
