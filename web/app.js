@@ -11,6 +11,7 @@
   const createDialog = $("#create-dialog");
   const settingsDialog = $("#settings-dialog");
   let currentUser = null;
+  let cryptoClient = null;
   let selectedMembers = [];
   let activePage = "discussions";
   let activeFilter = "all";
@@ -73,7 +74,7 @@
     return (username || "?").trim().slice(0, 1).toUpperCase();
   }
 
-  function showAccount(user) {
+  async function showAccount(user) {
     currentUser = user;
     authView.hidden = true;
     appView.hidden = false;
@@ -85,8 +86,26 @@
       $(selector).setAttribute("aria-label", "Profil de " + user.username);
     });
     showPage("discussions");
-    loadProfile();
-    loadConversations();
+    await loadProfile();
+    $("#crypto-status").hidden = false;
+    $("#crypto-status").textContent = "Déverrouillage du chiffrement de cet appareil…";
+    try {
+      const { initializeCrypto } = await import("./crypto-client.js");
+      cryptoClient = await initializeCrypto(user.id, request);
+      if (cryptoClient) {
+        $("#crypto-status").hidden = true;
+        await loadConversations();
+      } else {
+        $("#crypto-status").textContent = "Le chiffrement local doit être déverrouillé pour accéder aux discussions.";
+        conversations = [];
+        renderConversationList();
+      }
+    } catch (error) {
+      cryptoClient = null;
+      $("#crypto-status").textContent = "Initialisation cryptographique impossible : " + error.message;
+      conversations = [];
+      renderConversationList();
+    }
     if (incomingCallTimer) clearInterval(incomingCallTimer);
     incomingCallTimer = setInterval(pollIncomingCalls, 2500);
   }
@@ -100,7 +119,7 @@
         method: "POST",
         body: JSON.stringify(payload)
       });
-      showAccount(result.user);
+      await showAccount(result.user);
     } catch (error) {
       showAuthStatus(error.message);
     } finally {
@@ -640,7 +659,7 @@
       method: "POST",
       body: JSON.stringify({ challenge_id: started.challenge_id, credential: credentialPayload(credential, false) })
     });
-    showAccount(result.user);
+    await showAccount(result.user);
   }
 
   async function openPasskeysDialog() {
@@ -711,6 +730,7 @@
       appView.hidden = true;
       authView.hidden = false;
       currentUser = null;
+      cryptoClient = null;
       conversations = [];
       if (incomingCallTimer) clearInterval(incomingCallTimer);
       incomingCallTimer = null;
