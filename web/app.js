@@ -27,6 +27,7 @@
   let incomingCallTimer = null;
   let messagePollTimer = null;
   let loadingMessages = false;
+  let replyTarget = null;
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -360,11 +361,44 @@
         text.textContent = message.localText || "Contenu local indisponible sur cet appareil.";
         item.append(text);
       }
+      if (message.reply_to_message_id) {
+        const replied = messages.find(candidate => candidate.id === message.reply_to_message_id);
+        const quote = document.createElement("div");
+        quote.className = "message-reply-quote";
+        quote.textContent = replied?.localText ? replied.localText.slice(0, 100) : "Message précédent";
+        item.append(quote);
+      }
       const meta = document.createElement("span");
       const date = new Date(message.created_at);
       meta.className = "message-meta";
       meta.textContent = (Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })) + (message.edited_at ? " · Modifié" : "");
       item.append(meta);
+      if (!message.deleted) {
+        const actions = document.createElement("div");
+        actions.className = "message-actions";
+        const reply = document.createElement("button");
+        reply.type = "button"; reply.title = "Répondre"; reply.setAttribute("aria-label", "Répondre");
+        reply.innerHTML = '<span class="material-symbols-rounded">reply</span>';
+        reply.addEventListener("click", () => {
+          replyTarget = message;
+          $("#reply-preview-text").textContent = "Réponse à : " + (message.localText || "Message");
+          $("#reply-preview").hidden = false;
+          $("#message-input").focus();
+        });
+        actions.append(reply);
+        if (message.sender_user_id === currentUser.id) {
+          const edit = document.createElement("button");
+          edit.type = "button"; edit.title = "Modifier"; edit.setAttribute("aria-label", "Modifier");
+          edit.innerHTML = '<span class="material-symbols-rounded">edit</span>';
+          edit.addEventListener("click", () => editMessage(message));
+          const remove = document.createElement("button");
+          remove.type = "button"; remove.title = "Supprimer"; remove.setAttribute("aria-label", "Supprimer");
+          remove.innerHTML = '<span class="material-symbols-rounded">delete</span>';
+          remove.addEventListener("click", () => deleteMessage(message));
+          actions.append(edit, remove);
+        }
+        item.append(actions);
+      }
       list.append(item);
     }
     list.scrollTop = list.scrollHeight;
@@ -420,6 +454,45 @@
     }
   }
 
+  async function editMessage(message) {
+    const updated = window.prompt("Modifier le message", message.localText || "");
+    if (updated == null || updated.trim() === "" || updated === message.localText) return;
+    try {
+      const encrypted = await cryptoClient.encryptMessage(
+        selectedConversation.id,
+        new TextEncoder().encode(updated),
+        message.id,
+      );
+      await request("/api/messages/" + encodeURIComponent(message.id), {
+        method: "PATCH",
+        body: JSON.stringify({
+          protocol_version: 1,
+          envelope: cryptoClient.encodeEnvelope(cryptoClient.wrapEnvelope("application", encrypted)),
+        }),
+      });
+      const latest = await request("/api/conversations/" + encodeURIComponent(selectedConversation.id) + "/messages");
+      const changed = latest.find(item => item.id === message.id);
+      if (changed) await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(changed));
+      await loadConversationMessages(selectedConversation);
+    } catch (error) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Modification impossible : " + error.message;
+    }
+  }
+
+  async function deleteMessage(message) {
+    if (!window.confirm("Supprimer définitivement ce message pour tous les membres ?")) return;
+    try {
+      await request("/api/messages/" + encodeURIComponent(message.id), { method: "DELETE", body: JSON.stringify({}) });
+      replyTarget = replyTarget?.id === message.id ? null : replyTarget;
+      if (!replyTarget) $("#reply-preview").hidden = true;
+      await loadConversationMessages(selectedConversation);
+    } catch (error) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Suppression impossible : " + error.message;
+    }
+  }
+
   async function sendChatMessage() {
     if (!cryptoClient || !selectedConversation) return;
     const input = $("#message-input");
@@ -444,12 +517,14 @@
           device_id: cryptoClient.deviceId,
           protocol_version: 1,
           envelope: cryptoClient.encodeEnvelope(envelope),
-          reply_to_message_id: null,
+          reply_to_message_id: replyTarget?.id || null,
           attachment_ids: [],
         }),
       });
       await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(result));
       input.value = "";
+      replyTarget = null;
+      $("#reply-preview").hidden = true;
       await loadConversationMessages(selectedConversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
@@ -1021,6 +1096,7 @@
   });
   $("#create-form").addEventListener("submit", event => { event.preventDefault(); createConversationFromSelection(); });
   $("#composer").addEventListener("submit", event => { event.preventDefault(); sendChatMessage(); });
+  $("#cancel-reply").addEventListener("click", () => { replyTarget = null; $("#reply-preview").hidden = true; });
   $("#conversation-search").addEventListener("input", renderConversationList);
   $$(".list-tab").forEach(button => button.addEventListener("click", () => {
     activeFilter = button.dataset.filter;
