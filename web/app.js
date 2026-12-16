@@ -944,9 +944,11 @@
       throw new Error("Les appels WebRTC ne sont pas pris en charge par ce navigateur.");
     }
     localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    callConnection = new RTCPeerConnection({
-      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-    });
+    const iceConfig = await request("/api/calls/ice-servers");
+    callConnection = new RTCPeerConnection({ iceServers: iceConfig.ice_servers });
+    if (!iceConfig.turn_configured) {
+      $("#call-dialog-status").textContent = "Connexion directe en cours — le relais TURN n’est pas configuré sur le serveur.";
+    }
     localCallStream.getTracks().forEach(track => callConnection.addTrack(track, localCallStream));
     callConnection.ontrack = event => {
       $("#remote-audio").srcObject = event.streams[0];
