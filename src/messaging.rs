@@ -949,7 +949,7 @@ async fn get_ice_servers(State(state): State<MessagingState>, headers: HeaderMap
         let urls = std::env::var("TURN_URLS").map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Les adresses TURN ne sont pas configurées."))?
             .split(',')
             .map(str::trim)
-            .filter(|value| value.starts_with("turn:") || value.starts_with("turns:"))
+            .filter(|value| value.starts_with("turn:"))
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let secret = std::env::var("TURN_SHARED_SECRET").map_err(|_| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Le secret TURN n’est pas configuré."))?;
