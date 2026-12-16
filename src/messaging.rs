@@ -166,6 +166,13 @@ struct DirectRequest { username: String }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BlockRequest { username: String }
+
+#[derive(Serialize)]
+struct BlockItem { username: String, blocked_at: String }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GroupRequest { name_envelope: String, members: Vec<String>, device_id: Uuid }
 
 #[derive(Deserialize)]
@@ -279,6 +286,8 @@ struct UploadCompleted {
 pub fn router(state: MessagingState) -> Router {
     Router::new()
         .route("/devices", get(list_devices).post(create_device))
+        .route("/blocks", get(list_blocks).post(create_block))
+        .route("/blocks/{username}", delete(remove_block))
         .route("/devices/{id}", delete(revoke_device))
         .route("/users/{username}/devices", get(list_user_device_bundles))
         .route("/conversations", get(list_conversations))
@@ -397,6 +406,50 @@ async fn require_device(
     }
 }
 
+
+async fn list_blocks(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<BlockItem>>, ApiError> {
+    let user_id = current_user(&state, &headers).await?;
+    let rows = sqlx::query("SELECT u.username, b.created_at::text AS blocked_at FROM user_blocks b JOIN users u ON u.id=b.blocked_user_id WHERE b.blocker_user_id=$1 AND u.disabled_at IS NULL ORDER BY b.created_at DESC")
+        .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let items = rows.into_iter().map(|row| Ok(BlockItem {
+        username: row.try_get("username").map_err(|_| ApiError::internal())?,
+        blocked_at: row.try_get("blocked_at").map_err(|_| ApiError::internal())?,
+    })).collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(Json(items))
+}
+
+async fn create_block(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<BlockRequest>) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let username = input.username.trim().to_ascii_lowercase();
+    if !(3..=24).contains(&username.len()) || !username.is_ascii()
+        || !username.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        || !username.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        || !username.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Pseudonyme invalide."));
+    }
+    let blocked_user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username=$1 AND disabled_at IS NULL")
+        .bind(username).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Utilisateur introuvable."))?;
+    if blocked_user_id == user_id {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Vous ne pouvez pas bloquer votre propre compte."));
+    }
+    sqlx::query("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES($1,$2) ON CONFLICT DO NOTHING")
+        .bind(user_id).bind(blocked_user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_block(State(state): State<MessagingState>, Path(username): Path<String>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    let normalized = username.trim().to_ascii_lowercase();
+    let result = sqlx::query("DELETE FROM user_blocks b USING users u WHERE b.blocker_user_id=$1 AND b.blocked_user_id=u.id AND u.username=$2")
+        .bind(user_id).bind(normalized).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Compte bloqué introuvable."));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
 
 async fn list_user_device_bundles(
     State(state): State<MessagingState>,
