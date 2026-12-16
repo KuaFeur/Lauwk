@@ -409,7 +409,80 @@
       content.append(message);
     }
   }
-  $("#blocked-button").addEventListener("click", () => openSettingsDialog("Comptes bloqués", "La gestion des comptes bloqués nécessite encore son API et son interface."));
+  async function openBlockedDialog() {
+    $("#settings-dialog-title").textContent = "Comptes bloqués";
+    const content = $("#settings-dialog-content");
+    content.replaceChildren();
+    const form = document.createElement("form");
+    form.className = "setting-row";
+    const field = document.createElement("input");
+    field.type = "text";
+    field.placeholder = "Pseudonyme à bloquer";
+    field.autocomplete = "off";
+    field.maxLength = 24;
+    field.required = true;
+    const add = document.createElement("button");
+    add.type = "submit";
+    add.textContent = "Bloquer";
+    form.append(field, add);
+    content.append(form);
+    const list = document.createElement("div");
+    content.append(list);
+    const status = document.createElement("p");
+    content.append(status);
+    settingsDialog.showModal();
+
+    async function refresh() {
+      list.replaceChildren();
+      status.textContent = "Chargement…";
+      try {
+        const blocks = await request("/api/blocks");
+        status.textContent = blocks.length ? "" : "Aucun compte bloqué.";
+        blocks.forEach(block => {
+          const row = document.createElement("section");
+          row.className = "setting-row";
+          const name = document.createElement("strong");
+          name.textContent = block.username;
+          const unblock = document.createElement("button");
+          unblock.type = "button";
+          unblock.className = "danger-button";
+          unblock.textContent = "Débloquer";
+          unblock.addEventListener("click", async () => {
+            unblock.disabled = true;
+            try {
+              await request("/api/blocks/" + encodeURIComponent(block.username), { method: "DELETE" });
+              await refresh();
+            } catch (error) {
+              unblock.disabled = false;
+              status.textContent = error.message;
+            }
+          });
+          row.append(name, unblock);
+          list.append(row);
+        });
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    }
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      add.disabled = true;
+      status.textContent = "";
+      try {
+        await request("/api/blocks", { method: "POST", body: JSON.stringify({ username: field.value }) });
+        field.value = "";
+        await refresh();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        add.disabled = false;
+      }
+    });
+    await refresh();
+    field.focus();
+  }
+  $("#blocked-button").addEventListener("click", openBlockedDialog);
   $("#delete-account-button").addEventListener("click", () => openSettingsDialog("Supprimer le compte", "La suppression définitive et l’anonymisation des anciennes conversations doivent être implémentées côté serveur avant d’activer cette action."));
   $("#logout-button").addEventListener("click", logout);
   $$(".theme-option").forEach(button => button.addEventListener("click", () => applyTheme(button.dataset.theme)));
