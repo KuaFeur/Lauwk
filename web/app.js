@@ -1945,7 +1945,16 @@
           await deleteAccountSnapshots(currentUser.id);
         }
         currentUser = null;
+        cryptoClient = null;
+        selectedConversation = null;
         conversations = [];
+        if (messagePollTimer) clearInterval(messagePollTimer);
+        messagePollTimer = null;
+        if (conversationPollTimer) clearInterval(conversationPollTimer);
+        conversationPollTimer = null;
+        if (incomingCallTimer) clearInterval(incomingCallTimer);
+        incomingCallTimer = null;
+        await teardownCall(true);
         appView.hidden = true;
         authView.hidden = false;
         settingsDialog.close();
