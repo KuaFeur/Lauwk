@@ -584,6 +584,9 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
         .bind(username).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
         .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Utilisateur introuvable."))?;
     if peer_id == user_id { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une conversation avec soi-même n'est pas possible.")); }
+    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_user_id=$1 AND blocked_user_id=$2) OR (blocker_user_id=$2 AND blocked_user_id=$1))")
+        .bind(user_id).bind(peer_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Cette conversation n'est pas disponible en raison d'un blocage.")); }
     let (low, high) = if user_id < peer_id { (user_id, peer_id) } else { (peer_id, user_id) };
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     if let Some(id) = sqlx::query_scalar::<_, Uuid>("SELECT id FROM direct_conversation_pairs WHERE user_low=$1 AND user_high=$2")
@@ -689,6 +692,9 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     require_member(&state,user_id,conversation_id).await?;
+    let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversation_members cm JOIN user_blocks b ON (b.blocker_user_id=$1 AND b.blocked_user_id=cm.user_id) OR (b.blocker_user_id=cm.user_id AND b.blocked_user_id=$1) WHERE cm.conversation_id=$2 AND cm.user_id<>$1 AND cm.left_at IS NULL)")
+        .bind(user_id).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Envoi impossible dans cette conversation en raison d'un blocage.")); }
     require_device(&state,user_id,input.device_id,&headers).await?;
     if input.protocol_version<=0{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
