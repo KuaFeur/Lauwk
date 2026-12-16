@@ -279,6 +279,15 @@ struct MemberItem {
 }
 
 #[derive(Serialize)]
+#[derive(Serialize)]
+struct PendingDeviceJoin {
+    device_id: Uuid,
+    user_id: Uuid,
+    username: String,
+    label: String,
+    bundle: String,
+}
+
 struct MessageItem {
     id: Uuid,
     sender_user_id: Uuid,
@@ -787,6 +796,64 @@ async fn conversation_response(state: &MessagingState, id: Uuid, status: StatusC
         members,
         metadata_envelope:row.try_get::<Option<Vec<u8>>,_>("metadata_envelope").map_err(|_|ApiError::internal())?.map(|v|URL_SAFE_NO_PAD.encode(v)),
     })))
+}
+
+async fn mark_current_device_joined(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let (user_id, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Appareil non enregistré."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_member(&state, user_id, conversation_id).await?;
+    sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+        .bind(conversation_id).bind(device_id).bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn claim_device_joins(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<PendingDeviceJoin>>, ApiError> {
+    require_origin(&state, &headers)?;
+    let (user_id, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Appareil non enregistré."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_member(&state, user_id, conversation_id).await?;
+    let lock = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO conversation_device_join_locks(conversation_id,locked_by_device_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '5 minutes') ON CONFLICT(conversation_id) DO UPDATE SET locked_by_device_id=EXCLUDED.locked_by_device_id,expires_at=EXCLUDED.expires_at WHERE conversation_device_join_locks.expires_at<=NOW() OR conversation_device_join_locks.locked_by_device_id=EXCLUDED.locked_by_device_id RETURNING conversation_id"
+    ).bind(conversation_id).bind(device_id).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if lock.is_none() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Un autre appareil prépare déjà les invitations de cette conversation."));
+    }
+    let rows = sqlx::query(
+        "SELECT d.id AS device_id,d.user_id,u.username,d.label,b.bundle FROM conversation_members cm JOIN users u ON u.id=cm.user_id AND u.disabled_at IS NULL JOIN devices d ON d.user_id=cm.user_id AND d.revoked_at IS NULL JOIN device_key_bundles b ON b.device_id=d.id AND b.expires_at>NOW() LEFT JOIN conversation_devices cd ON cd.conversation_id=cm.conversation_id AND cd.device_id=d.id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL AND d.id<>$2 AND cd.device_id IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks ub WHERE (ub.blocker_user_id=$3 AND ub.blocked_user_id=cm.user_id) OR (ub.blocked_user_id=$3 AND ub.blocker_user_id=cm.user_id)) ORDER BY cm.joined_at,d.created_at LIMIT 100"
+    ).bind(conversation_id).bind(device_id).bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let devices = rows.into_iter().map(|row| Ok(PendingDeviceJoin {
+        device_id: row.try_get("device_id").map_err(|_| ApiError::internal())?,
+        user_id: row.try_get("user_id").map_err(|_| ApiError::internal())?,
+        username: row.try_get("username").map_err(|_| ApiError::internal())?,
+        label: row.try_get("label").map_err(|_| ApiError::internal())?,
+        bundle: URL_SAFE_NO_PAD.encode(row.try_get::<Vec<u8>, _>("bundle").map_err(|_| ApiError::internal())?),
+    })).collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(Json(devices))
+}
+
+async fn release_device_joins(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let (user_id, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Appareil non enregistré."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    sqlx::query("DELETE FROM conversation_device_join_locks WHERE conversation_id=$1 AND locked_by_device_id=$2")
+        .bind(conversation_id).bind(device_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_messages(State(state): State<MessagingState>, Path(conversation_id): Path<Uuid>, Query(query): Query<MessageQuery>, headers: HeaderMap) -> Result<Json<Vec<MessageItem>>, ApiError> {
