@@ -72,6 +72,7 @@
       $(selector).setAttribute("aria-label", "Profil de " + user.username);
     });
     showPage("discussions");
+    loadProfile();
     loadConversations();
   }
 
@@ -272,6 +273,106 @@
     $("#start-conversation").disabled = true;
   }
 
+  function renderProfileAvatar(user) {
+    const initial = initials(user.username);
+    ["#nav-avatar", "#mobile-avatar", "#profile-avatar"].forEach(selector => {
+      const avatar = $(selector);
+      avatar.textContent = user.avatar ? "" : initial;
+      avatar.style.backgroundImage = user.avatar ? "url('" + user.avatar + "')" : "";
+      avatar.setAttribute("aria-label", "Profil de " + user.username);
+    });
+  }
+
+  async function loadProfile() {
+    try {
+      const profile = await request("/api/auth/profile");
+      currentUser = { ...currentUser, username: profile.username, avatar: profile.avatar };
+      $("#profile-username").textContent = profile.username;
+      $("#settings-username").textContent = profile.username;
+      renderProfileAvatar(currentUser);
+    } catch (error) {
+      console.error("Impossible de charger le profil :", error);
+    }
+  }
+
+  function openProfileEditor() {
+    $("#settings-dialog-title").textContent = "Modifier le profil";
+    const content = $("#settings-dialog-content");
+    content.replaceChildren();
+    const form = document.createElement("form");
+    form.className = "setting-form";
+    const label = document.createElement("label");
+    label.textContent = "Pseudonyme";
+    const username = document.createElement("input");
+    username.value = currentUser.username;
+    username.minLength = 3;
+    username.maxLength = 24;
+    username.required = true;
+    username.autocomplete = "username";
+    label.append(username);
+    const fileLabel = document.createElement("label");
+    fileLabel.textContent = "Photo de profil (PNG, JPEG ou WebP · 2 Mo maximum)";
+    const file = document.createElement("input");
+    file.type = "file";
+    file.accept = "image/png,image/jpeg,image/webp";
+    fileLabel.append(file);
+    const status = document.createElement("p");
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.className = "primary-button";
+    save.textContent = "Enregistrer";
+    const removeAvatar = document.createElement("button");
+    removeAvatar.type = "button";
+    removeAvatar.className = "outline-button";
+    removeAvatar.textContent = "Supprimer la photo";
+    removeAvatar.addEventListener("click", async () => {
+      removeAvatar.disabled = true;
+      try {
+        await request("/api/auth/profile/avatar", { method: "DELETE", body: JSON.stringify({}) });
+        currentUser.avatar = null;
+        renderProfileAvatar(currentUser);
+        status.textContent = "Photo supprimée.";
+      } catch (error) { status.textContent = error.message; }
+      finally { removeAvatar.disabled = false; }
+    });
+    form.append(label, fileLabel, status, save, removeAvatar);
+    content.append(form);
+    settingsDialog.showModal();
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      save.disabled = true;
+      status.textContent = "Enregistrement…";
+      try {
+        const profile = await request("/api/auth/profile", {
+          method: "PATCH", body: JSON.stringify({ username: username.value })
+        });
+        currentUser.username = profile.username;
+        currentUser.avatar = profile.avatar;
+        if (file.files[0]) {
+          const selected = file.files[0];
+          if (selected.size > 2 * 1024 * 1024) throw new Error("L’image doit peser au maximum 2 Mo.");
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error("Lecture de l’image impossible."));
+            reader.readAsDataURL(selected);
+          });
+          await request("/api/auth/profile/avatar", {
+            method: "PUT",
+            body: JSON.stringify({ content_type: selected.type, data: String(dataUrl).split(",")[1] })
+          });
+          currentUser.avatar = dataUrl;
+        }
+        $("#profile-username").textContent = currentUser.username;
+        $("#settings-username").textContent = currentUser.username;
+        renderProfileAvatar(currentUser);
+        status.textContent = "Profil mis à jour.";
+        setTimeout(() => settingsDialog.close(), 450);
+      } catch (error) { status.textContent = error.message; }
+      finally { save.disabled = false; }
+    });
+  }
+
   function openSettingsDialog(title, body) {
     $("#settings-dialog-title").textContent = title;
     const content = $("#settings-dialog-content");
@@ -339,7 +440,8 @@
   $("#back-to-list").addEventListener("click", () => $("#page-discussions").classList.remove("chat-open"));
   $("#call-button").addEventListener("click", () => openSettingsDialog("Appels", "Les appels audio et vidéo ne sont pas encore disponibles. Ce bouton est présent dans l’interface, mais aucun appel ne sera lancé."));
   $("#attach-button").addEventListener("click", () => openSettingsDialog("Pièces jointes", "L’envoi de fichiers jusqu’à 500 Mo sera activé lorsque le chiffrement des pièces jointes et le transfert seront reliés à cette interface."));
-  $("#edit-profile-button").addEventListener("click", () => openSettingsDialog("Modifier le profil", "La modification du pseudonyme et de la photo de profil nécessite encore son API dédiée."));
+  $("#edit-profile-button").addEventListener("click", openProfileEditor);
+  $("#edit-avatar-button").addEventListener("click", openProfileEditor);
   $("#passkey-button").addEventListener("click", () => openSettingsDialog("Clés d’accès", "La gestion des passkeys n’est pas encore intégrée. Aucune clé ne peut être créée depuis cette version."));
   $("#twofa-button").addEventListener("click", () => openSettingsDialog("Authentification à deux facteurs", "La configuration OTP et la liaison d’une passkey comme second facteur ne sont pas encore disponibles."));
   async function openDevicesDialog() {
