@@ -593,8 +593,11 @@ async fn update_device_key_package(State(state): State<MessagingState>, Path(dev
 async fn bind_device(State(state): State<MessagingState>, Path(device_id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
     let (user_id, token_hash, session_device) = current_account(&state, &headers).await?;
+    if session_device == Some(device_id) {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     if session_device.is_some() {
-        return Err(ApiError::new(StatusCode::CONFLICT, "Cette session est déjà liée à un appareil."));
+        return Err(ApiError::new(StatusCode::CONFLICT, "Cette session est déjà liée à un autre appareil."));
     }
     let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL)")
         .bind(device_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
