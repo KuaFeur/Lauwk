@@ -66,8 +66,17 @@ impl LauwkCryptoState {
         if identity.is_empty() || identity.len() > 256 {
             return Err(JsValue::from_str("invalid MLS device identity"));
         }
-        let signer = SignatureKeyPair::new(PQ_SUITE.signature_algorithm())
-            .map_err(|error| JsValue::from_str(&format!("signature key: {error:?}")))?;
+        if let Some(existing_identity) = self.identity.as_ref() {
+            if existing_identity != &identity {
+                return Err(JsValue::from_str("MLS device identity cannot be changed after initialization"));
+            }
+        }
+        let signer = match self.signature_public_key.as_ref() {
+            Some(public) => SignatureKeyPair::read(self.provider.storage(), public, PQ_SUITE.signature_algorithm())
+                .ok_or_else(|| JsValue::from_str("MLS signing key is missing from local state"))?,
+            None => SignatureKeyPair::new(PQ_SUITE.signature_algorithm())
+                .map_err(|error| JsValue::from_str(&format!("signature key: {error:?}")))?,
+        };
         signer.store(self.provider.storage())
             .map_err(|error| JsValue::from_str(&format!("store signature key: {error:?}")))?;
         let credential = BasicCredential::new(identity.clone());
@@ -88,6 +97,13 @@ impl LauwkCryptoState {
 
     pub fn signature_public_key(&self) -> Result<Vec<u8>, JsValue> {
         self.signature_public_key.clone().ok_or_else(|| JsValue::from_str("MLS device identity is not initialized"))
+    }
+
+    pub fn has_group(&self, conversation_id: Vec<u8>) -> Result<bool, JsValue> {
+        let group_id = checked_group_id(&conversation_id)?;
+        MlsGroup::load(self.provider.storage(), &group_id)
+            .map(|group| group.is_some())
+            .map_err(|error| JsValue::from_str(&format!("load MLS group: {error:?}")))
     }
 
     /// Create a group whose ID is the server's 16-byte conversation UUID.
