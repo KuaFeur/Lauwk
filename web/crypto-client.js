@@ -165,12 +165,6 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
     },
     async processWelcome(welcome, conversationId, messageKey) {
       const groupId = new Uint8Array(state.process_welcome(new Uint8Array(welcome)));
-      if (conversationId) {
-        const expectedGroupId = uuidBytes(conversationId);
-        if (groupId.length !== expectedGroupId.length || !groupId.every((byte, index) => byte === expectedGroupId[index])) {
-          throw new Error("L’invitation MLS ne correspond pas à cette conversation.");
-        }
-      }
       if (conversationId && messageKey) {
         const entries = processed[conversationId] || (processed[conversationId] = []);
         if (!entries.includes(messageKey)) entries.push(messageKey);
