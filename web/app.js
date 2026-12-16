@@ -1933,12 +1933,25 @@
     password.placeholder = "Confirmez avec votre mot de passe";
     password.autocomplete = "current-password";
     password.required = true;
+    let otp = null;
+    if (currentUser?.two_factor_enabled) {
+      otp = document.createElement("input");
+      otp.type = "text";
+      otp.inputMode = "numeric";
+      otp.autocomplete = "one-time-code";
+      otp.pattern = "[0-9]{6}";
+      otp.maxLength = 6;
+      otp.placeholder = "Code OTP à 6 chiffres";
+      otp.required = true;
+    }
     const submit = document.createElement("button");
     submit.type = "submit";
     submit.className = "danger-button";
     submit.textContent = "Supprimer définitivement";
     const status = document.createElement("p");
-    form.append(password, submit, status);
+    form.append(password);
+    if (otp) form.append(otp);
+    form.append(submit, status);
     content.append(warning, form);
     settingsDialog.showModal();
     form.addEventListener("submit", async event => {
@@ -1947,7 +1960,10 @@
       submit.disabled = true;
       status.textContent = "Suppression en cours…";
       try {
-        await request("/api/auth/account", { method: "DELETE", body: JSON.stringify({ password: password.value }) });
+        await request("/api/auth/account", {
+          method: "DELETE",
+          body: JSON.stringify({ password: password.value, ...(otp ? { otp: otp.value.trim() } : {}) }),
+        });
         if (currentUser) {
           const { deleteAccountSnapshots } = await import("./crypto-storage.js");
           await deleteAccountSnapshots(currentUser.id);
