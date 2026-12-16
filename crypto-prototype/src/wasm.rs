@@ -6,7 +6,7 @@ use openmls::prelude::{
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_libcrux_crypto::Provider;
-use openmls_traits::{crypto::OpenMlsCrypto, OpenMlsProvider};
+use openmls_traits::OpenMlsProvider;
 use serde::Serialize as SerdeSerialize;
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
@@ -196,7 +196,7 @@ impl LauwkCryptoState {
 
     /// Authenticate and process a received MLS message. Empty output means a commit/proposal,
     /// not an application payload. Persist a new snapshot before acknowledging the server message.
-    pub fn process_message(&self, conversation_id: Vec<u8>, message_bytes: Vec<u8>) -> Result<Vec<u8>, JsValue> {
+    pub async fn process_message(&self, conversation_id: Vec<u8>, message_bytes: Vec<u8>) -> Result<Vec<u8>, JsValue> {
         let group_id = checked_group_id(&conversation_id)?;
         let mut group = MlsGroup::load(self.provider.storage(), &group_id)
             .map_err(|error| JsValue::from_str(&format!("load MLS group: {error:?}")))?
@@ -210,7 +210,7 @@ impl LauwkCryptoState {
         match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(message) => Ok(message.into_bytes()),
             ProcessedMessageContent::StagedCommitMessage(commit) => {
-                group.merge_staged_commit(&self.provider, commit)
+                group.merge_staged_commit(&self.provider, *commit).await
                     .map_err(|error| JsValue::from_str(&format!("merge received MLS commit: {error:?}")))?;
                 Ok(Vec::new())
             }
