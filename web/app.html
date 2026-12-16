@@ -106,9 +106,7 @@
 
       <section class="page secondary-page" id="page-calls" aria-label="Appels" hidden>
         <header class="section-header"><div><p class="eyebrow">VOTRE ACTIVITÉ</p><h1>Appels</h1><p>Retrouvez ici vos appels récents et manqués.</p></div></header>
-        <div class="section-content">
-          <div class="feature-empty"><div class="feature-icon"><span class="material-symbols-rounded">call</span></div><h2>Vos appels, au même endroit.</h2><p>L’historique apparaîtra ici lorsque les appels seront disponibles dans Lauwk.</p><span class="coming-soon">APPELS BIENTÔT DISPONIBLES</span></div>
-        </div>
+        <div class="section-content"><div class="call-history" id="call-history"><p>Chargement de votre historique…</p></div></div>
       </section>
 
       <section class="page secondary-page" id="page-you" aria-label="Vous" hidden>
@@ -169,6 +167,17 @@
       <div class="modal-top"><div><p class="eyebrow">PARAMÈTRES DU COMPTE</p><h2 id="settings-dialog-title">Paramètres</h2></div><button class="icon-button" value="cancel" aria-label="Fermer"><span class="material-symbols-rounded">close</span></button></div>
       <div id="settings-dialog-content" class="settings-dialog-content"></div>
     </form>
+  </dialog>
+  <dialog class="modal" id="call-dialog">
+    <div class="modal-card">
+      <div class="modal-top"><div><p class="eyebrow">APPEL PRIVÉ</p><h2 id="call-dialog-title">Appel</h2></div><button class="icon-button" id="close-call-dialog" aria-label="Fermer"><span class="material-symbols-rounded">close</span></button></div>
+      <p id="call-dialog-status" role="status">Connexion…</p>
+      <audio id="remote-audio" autoplay></audio>
+      <div class="call-actions">
+        <button type="button" class="primary-button" id="accept-call-button" hidden>Accepter</button>
+        <button type="button" class="danger-button" id="hangup-call-button" hidden>Raccrocher</button>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>
