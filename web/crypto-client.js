@@ -159,6 +159,14 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
         welcome: new Uint8Array(result.welcome),
       };
     },
+    async removeMember(conversationId, expectedIdentity) {
+      const commit = state.remove_member(
+        uuidBytes(conversationId),
+        new TextEncoder().encode(expectedIdentity),
+      );
+      await persist();
+      return new Uint8Array(commit);
+    },
     async mergePendingCommit(conversationId) {
       state.merge_pending_commit(uuidBytes(conversationId));
       await persist();
