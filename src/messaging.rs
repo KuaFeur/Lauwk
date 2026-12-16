@@ -697,9 +697,9 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
 
 async fn update_conversation_metadata(State(state): State<MessagingState>, Path(conversation_id): Path<Uuid>, headers: HeaderMap, Json(input): Json<MetadataRequest>) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
-    let user_id = current_user(&state, &headers).await?;
+    let (user_id, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_member(&state, user_id, conversation_id).await?;
-    let device_id = current_device_id(&state, &headers).await?;
     require_device(&state, user_id, device_id, &headers).await?;
     let role: String = sqlx::query_scalar("SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL")
         .bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
