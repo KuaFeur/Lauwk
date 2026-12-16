@@ -682,7 +682,7 @@ struct PasskeyRegistrationFinishRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PasskeyAuthenticationStartRequest { username: String }
+struct PasskeyAuthenticationStartRequest { username: String, login_challenge_id: Option<Uuid> }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -769,6 +769,11 @@ async fn start_passkey_authentication(State(state): State<AuthState>, headers: H
         .bind(username).fetch_optional(&state.pool).await.map_err(|_| ApiError::internal())?
         .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Aucune clé d’accès disponible pour ce pseudonyme."))?;
     let user_id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
+    if let Some(login_challenge_id) = input.login_challenge_id {
+        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM passkey_challenges WHERE id=$1 AND user_id=$2 AND kind='login_totp' AND expires_at>NOW())")
+            .bind(login_challenge_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+        if !valid { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "La demande de connexion a expiré. Recommencez.")); }
+    }
     let values: Vec<serde_json::Value> = sqlx::query_scalar("SELECT credential FROM passkeys WHERE user_id=$1")
         .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
     let passkeys: Vec<Passkey> = values.into_iter().map(|value| serde_json::from_value(value).map_err(|_| ApiError::internal()))
@@ -777,21 +782,41 @@ async fn start_passkey_authentication(State(state): State<AuthState>, headers: H
     let (challenge, authentication) = state.webauthn.start_passkey_authentication(&passkeys)
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "Impossible de préparer l’authentification."))?;
     let challenge_id = Uuid::new_v4();
-    let state_json = serde_json::to_value(authentication).map_err(|_| ApiError::internal())?;
-    sqlx::query("INSERT INTO passkey_challenges(id,user_id,kind,state,expires_at) VALUES($1,$2,'authenticate',$3,NOW()+INTERVAL '5 minutes')")
-        .bind(challenge_id).bind(user_id).bind(state_json).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    let (kind, state_json) = if let Some(login_challenge_id) = input.login_challenge_id {
+        ("authenticate_2fa", serde_json::json!({
+            "authentication": authentication,
+            "login_challenge_id": login_challenge_id
+        }))
+    } else {
+        ("authenticate", serde_json::to_value(authentication).map_err(|_| ApiError::internal())?)
+    };
+    sqlx::query("INSERT INTO passkey_challenges(id,user_id,kind,state,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '5 minutes')")
+        .bind(challenge_id).bind(user_id).bind(kind).bind(state_json).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
     Ok(Json(serde_json::json!({"challenge_id":challenge_id,"options":challenge})))
 }
 
 async fn finish_passkey_authentication(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<PasskeyAuthenticationFinishRequest>) -> Result<Response, ApiError> {
     require_same_origin(&state, &headers)?;
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
-    let row = sqlx::query("SELECT user_id,state FROM passkey_challenges WHERE id=$1 AND kind='authenticate' AND expires_at>NOW() FOR UPDATE")
+    let row = sqlx::query("SELECT user_id,kind,state FROM passkey_challenges WHERE id=$1 AND kind IN ('authenticate','authenticate_2fa') AND expires_at>NOW() FOR UPDATE")
         .bind(input.challenge_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
         .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Défi d’authentification expiré ou invalide."))?;
     let user_id: Uuid = row.try_get("user_id").map_err(|_| ApiError::internal())?;
+    let kind: String = row.try_get("kind").map_err(|_| ApiError::internal())?;
     let state_json: serde_json::Value = row.try_get("state").map_err(|_| ApiError::internal())?;
-    let authentication: PasskeyAuthentication = serde_json::from_value(state_json).map_err(|_| ApiError::internal())?;
+    let (authentication, login_challenge_id) = if kind == "authenticate_2fa" {
+        let authentication: PasskeyAuthentication = serde_json::from_value(
+            state_json.get("authentication").cloned().ok_or(ApiError::internal())?
+        ).map_err(|_| ApiError::internal())?;
+        let login_challenge_id = state_json.get("login_challenge_id").and_then(serde_json::Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok()).ok_or(ApiError::internal())?;
+        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM passkey_challenges WHERE id=$1 AND user_id=$2 AND kind='login_totp' AND expires_at>NOW())")
+            .bind(login_challenge_id).bind(user_id).fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+        if !valid { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "La demande de connexion a expiré. Recommencez.")); }
+        (authentication, Some(login_challenge_id))
+    } else {
+        (serde_json::from_value(state_json).map_err(|_| ApiError::internal())?, None)
+    };
     let rows = sqlx::query("SELECT id,credential FROM passkeys WHERE user_id=$1").bind(user_id)
         .fetch_all(&mut *tx).await.map_err(|_| ApiError::internal())?;
     let mut credentials = Vec::with_capacity(rows.len());
@@ -812,6 +837,10 @@ async fn finish_passkey_authentication(State(state): State<AuthState>, headers: 
         }
     }
     sqlx::query("DELETE FROM passkey_challenges WHERE id=$1").bind(input.challenge_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    if let Some(login_challenge_id) = login_challenge_id {
+        sqlx::query("DELETE FROM passkey_challenges WHERE id=$1 AND user_id=$2 AND kind='login_totp'")
+            .bind(login_challenge_id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    }
     let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1 AND disabled_at IS NULL")
         .bind(user_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
         .ok_or(ApiError::new(StatusCode::UNAUTHORIZED, "Compte indisponible."))?;
