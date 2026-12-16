@@ -134,8 +134,7 @@
     });
     showPage("discussions");
     await loadProfile();
-    $("#crypto-status").hidden = false;
-    $("#crypto-status").textContent = "Préparation sécurisée de cet appareil…";
+    $("#crypto-status").hidden = true;
     try {
       const { initializeCrypto } = await import("./crypto-client.js");
       cryptoClient = await initializeCrypto(user.id, request);
@@ -143,12 +142,14 @@
         $("#crypto-status").hidden = true;
         await loadConversations();
       } else {
+        $("#crypto-status").hidden = false;
         $("#crypto-status").textContent = "Impossible de préparer cet appareil pour vos discussions.";
         conversations = [];
         renderConversationList();
       }
     } catch (error) {
       cryptoClient = null;
+      $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Impossible de préparer cet appareil : " + error.message;
       conversations = [];
       renderConversationList();
