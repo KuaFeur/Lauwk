@@ -21,7 +21,8 @@ use uuid::Uuid;
 
 const MAX_ENVELOPE: usize = 1_048_576;
 const MAX_REACTION_ENVELOPE: usize = 4_096;
-const MAX_ATTACHMENT: i64 = 500_000_000;
+const MAX_FILE_BYTES: i64 = 500_000_000;
+const MAX_ATTACHMENT_CIPHERTEXT: i64 = 502_000_000;
 const CHUNK_SIZE: usize = 4 * 1024 * 1024;
 const MAX_GROUP_MEMBERS: usize = 100;
 const MESSAGE_PAGE_SIZE: i64 = 50;
@@ -222,7 +223,7 @@ struct NewUploadRequest {
     conversation_id: Uuid,
     device_id: Uuid,
     size_bytes: i64,
-    sha256: String,
+    sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -296,6 +297,9 @@ struct ReactionItem {
 }
 
 #[derive(Serialize)]
+struct AttachmentConfig { max_file_bytes: i64, chunk_size: usize, gcm_tag_bytes: usize }
+
+#[derive(Serialize)]
 struct UploadCreated {
     id: Uuid,
     chunk_size: usize,
@@ -342,6 +346,7 @@ pub fn router(state: MessagingState) -> Router {
         .route("/calls/{id}/signals", get(list_call_signals).post(send_call_signal))
         .route("/calls/{id}/answer", post(answer_call))
         .route("/calls/{id}/end", post(end_call))
+        .route("/attachments/config", get(attachment_config))
         .route("/attachments/uploads", post(create_upload))
         .route("/attachments/uploads/{id}", get(upload_status).post(finish_upload))
         .route("/attachments/uploads/{id}/chunks/{index}", put(upload_chunk))
@@ -1050,13 +1055,18 @@ async fn end_call(State(state): State<MessagingState>, Path(call_id): Path<Uuid>
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn attachment_config(State(state):State<MessagingState>,headers:HeaderMap)->Result<Json<AttachmentConfig>,ApiError>{
+    let _ = current_account(&state,&headers).await?;
+    Ok(Json(AttachmentConfig { max_file_bytes: MAX_FILE_BYTES, chunk_size: CHUNK_SIZE, gcm_tag_bytes: 16 }))
+}
+
 async fn create_upload(State(state):State<MessagingState>,headers:HeaderMap,Json(input):Json<NewUploadRequest>)->Result<(StatusCode,Json<UploadCreated>),ApiError>{
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
     require_member(&state,user_id,input.conversation_id).await?;
     require_device(&state,user_id,input.device_id,&headers).await?;
-    if !(1..=MAX_ATTACHMENT).contains(&input.size_bytes){return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Un fichier doit peser entre 1 octet et 500 Mo."));}
-    let digest=decode_sha256(&input.sha256)?;
+    if !(1..=MAX_ATTACHMENT_CIPHERTEXT).contains(&input.size_bytes){return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE,"Transfert chiffré trop volumineux."));}
+    let digest=input.sha256.as_deref().map(decode_sha256).transpose()?;
     let expired: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM attachments WHERE state='uploading' AND expires_at<=NOW() RETURNING id"
     ).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
@@ -1147,7 +1157,7 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
         .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Transfert introuvable."))?;
     let size:i64=row.try_get("size_bytes").map_err(|_|ApiError::internal())?;
     let count:i32=row.try_get("chunk_count").map_err(|_|ApiError::internal())?;
-    let expected:Vec<u8>=row.try_get("expected_sha256").map_err(|_|ApiError::internal())?;
+    let expected:Option<Vec<u8>>=row.try_get("expected_sha256").map_err(|_|ApiError::internal())?;
     let state_value:String=row.try_get("state").map_err(|_|ApiError::internal())?;
     let alive:bool=row.try_get("alive").map_err(|_|ApiError::internal())?;
     if state_value=="ready" {
@@ -1155,11 +1165,11 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
         return Ok(Json(UploadCompleted {
             attachment_id: id,
             size_bytes: size,
-            sha256: hex(&expected),
+            sha256: hex(&expected.ok_or(ApiError::internal())?),
         }));
     }
     if state_value!="uploading"||!alive{return Err(ApiError::new(StatusCode::CONFLICT,"Transfert expiré."));}
-    let chunks=sqlx::query("SELECT chunk_index,byte_length FROM attachment_chunks WHERE attachment_id=$1 ORDER BY chunk_index")
+    let chunks=sqlx::query("SELECT chunk_index,byte_length,sha256 FROM attachment_chunks WHERE attachment_id=$1 ORDER BY chunk_index")
         .bind(id).fetch_all(&mut *tx).await.map_err(|_|ApiError::internal())?;
     if chunks.len()!=count as usize{return Err(ApiError::new(StatusCode::CONFLICT,"Certains blocs sont manquants."));}
     let mut total=0_i64;
@@ -1171,19 +1181,29 @@ async fn finish_upload(State(state):State<MessagingState>,Path(id):Path<Uuid>,he
     if total!=size{return Err(ApiError::new(StatusCode::CONFLICT,"La taille du transfert ne correspond pas."));}
     tx.commit().await.map_err(|_|ApiError::internal())?;
     let mut hasher=Sha256::new();
-    for index in 0..count{
-        let mut file=fs::File::open(state.chunk_path(id,index)).await.map_err(|_|ApiError::internal())?;
+    for (index,row) in chunks.iter().enumerate(){
+        let expected_chunk:Vec<u8>=row.try_get("sha256").map_err(|_|ApiError::internal())?;
+        let mut chunk_hasher=Sha256::new();
+        let mut file=fs::File::open(state.chunk_path(id,index as i32)).await.map_err(|_|ApiError::internal())?;
         let mut buffer=vec![0_u8;256*1024];
-        loop{let read=file.read(&mut buffer).await.map_err(|_|ApiError::internal())?;if read==0{break;}hasher.update(&buffer[..read]);}
+        loop {
+            let read=file.read(&mut buffer).await.map_err(|_|ApiError::internal())?;
+            if read==0 { break; }
+            hasher.update(&buffer[..read]);
+            chunk_hasher.update(&buffer[..read]);
+        }
+        if chunk_hasher.finalize().to_vec()!=expected_chunk {
+            return Err(ApiError::new(StatusCode::BAD_REQUEST,"Un bloc chiffré a échoué à la vérification d’intégrité."));
+        }
     }
     let actual=hasher.finalize().to_vec();
-    if actual!=expected{
+    if expected.as_ref().is_some_and(|digest| digest != &actual) {
         sqlx::query("UPDATE attachments SET state='deleted' WHERE id=$1").bind(id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
         let _=fs::remove_dir_all(state.attachment_dir(id)).await;
         return Err(ApiError::new(StatusCode::BAD_REQUEST,"La vérification d'intégrité du fichier a échoué."));
     }
-    sqlx::query("UPDATE attachments SET state='ready',completed_at=NOW(),expires_at=NULL WHERE id=$1 AND sender_user_id=$2")
-        .bind(id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    sqlx::query("UPDATE attachments SET expected_sha256=$1,state='ready',completed_at=NOW(),expires_at=NULL WHERE id=$2 AND sender_user_id=$3")
+        .bind(&actual).bind(id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     Ok(Json(UploadCompleted{attachment_id:id,size_bytes:size,sha256:hex(&actual)}))
 }
 
