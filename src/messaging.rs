@@ -900,7 +900,7 @@ async fn list_reactions(State(state):State<MessagingState>,Path(message_id):Path
 async fn list_conversation_reactions(State(state):State<MessagingState>,Path(conversation_id):Path<Uuid>,headers:HeaderMap)->Result<Json<Vec<ReactionItem>>,ApiError>{
     let user_id=current_user(&state,&headers).await?;
     require_member(&state,user_id,conversation_id).await?;
-    let rows=sqlx::query("SELECT r.id,r.message_id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id WHERE m.conversation_id=$1 AND m.deleted_at IS NULL ORDER BY r.created_at ASC")
+    let rows=sqlx::query("SELECT r.id,r.message_id,r.actor_user_id,r.actor_device_id,r.envelope,r.created_at::text AS created_at FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id WHERE m.conversation_id=$1 AND m.deleted_at IS NULL ORDER BY r.created_at ASC LIMIT 1000")
         .bind(conversation_id).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
     let items=rows.into_iter().map(|r|Ok(ReactionItem{
         id:r.try_get("id").map_err(|_|ApiError::internal())?,
