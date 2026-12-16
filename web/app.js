@@ -21,6 +21,7 @@
   let callConnection = null;
   let localCallStream = null;
   let callSignalCursor = 0;
+  let pendingIceCandidates = [];
   let callSignalTimer = null;
   let incomingCallTimer = null;
 
@@ -275,13 +276,16 @@
         callSignalCursor = Math.max(callSignalCursor, signal.id);
         if (signal.kind === "offer" && !activeCall.initiator) {
           await callConnection.setRemoteDescription(signal.payload);
+          for (const candidate of pendingIceCandidates.splice(0)) await callConnection.addIceCandidate(candidate);
           const answer = await callConnection.createAnswer();
           await callConnection.setLocalDescription(answer);
           await sendCallSignal("answer", callConnection.localDescription.toJSON());
         } else if (signal.kind === "answer" && activeCall.initiator) {
           await callConnection.setRemoteDescription(signal.payload);
+          for (const candidate of pendingIceCandidates.splice(0)) await callConnection.addIceCandidate(candidate);
         } else if (signal.kind === "ice" && signal.payload) {
-          try { await callConnection.addIceCandidate(signal.payload); } catch {}
+          if (callConnection.remoteDescription) { try { await callConnection.addIceCandidate(signal.payload); } catch {} }
+          else pendingIceCandidates.push(signal.payload);
         }
       }
     } catch (error) {
@@ -342,6 +346,7 @@
     pendingIncomingCall = null;
     activeCall = { id: incoming.id, conversation_id: incoming.conversation_id, call_type: incoming.call_type, initiator: false };
     callSignalCursor = 0;
+    pendingIceCandidates = [];
     $("#accept-call-button").hidden = true;
     $("#hangup-call-button").hidden = false;
     $("#call-dialog-status").textContent = "Connexion à l’appel…";
@@ -361,6 +366,7 @@
     pendingIncomingCall = null;
     if (callSignalTimer) clearInterval(callSignalTimer);
     callSignalTimer = null;
+    pendingIceCandidates = [];
     if (callConnection) { callConnection.ontrack = null; callConnection.onicecandidate = null; callConnection.close(); }
     callConnection = null;
     if (localCallStream) localCallStream.getTracks().forEach(track => track.stop());
