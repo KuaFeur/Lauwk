@@ -179,6 +179,10 @@ struct GroupRequest { name_envelope: String, members: Vec<String>, device_id: Uu
 #[serde(deny_unknown_fields)]
 struct NewDeviceRequest { id: Uuid, label: String, protocol_version: i16, bundle: String }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateDeviceBundleRequest { protocol_version: i16, bundle: String }
+
 #[derive(Serialize)]
 struct DeviceItem { id: Uuid, label: String, protocol_version: i16, bundle: String, created_at: String, last_seen_at: String }
 
@@ -313,6 +317,7 @@ pub fn router(state: MessagingState) -> Router {
     Router::new()
         .route("/devices", get(list_devices).post(create_device))
         .route("/devices/{id}/bind", post(bind_device))
+        .route("/devices/{id}/key-package", put(update_device_key_package))
         .route("/blocks", get(list_blocks).post(create_block))
         .route("/blocks/{username}", delete(remove_block))
         .route("/devices/{id}", delete(revoke_device))
@@ -562,6 +567,22 @@ async fn create_device(State(state):State<MessagingState>,headers:HeaderMap,Json
         created_at:row.try_get("created_at").map_err(|_|ApiError::internal())?,
         last_seen_at:row.try_get("last_seen_at").map_err(|_|ApiError::internal())?,
     })))
+}
+
+async fn update_device_key_package(State(state): State<MessagingState>, Path(device_id): Path<Uuid>, headers: HeaderMap, Json(input): Json<UpdateDeviceBundleRequest>) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let user_id = current_user(&state, &headers).await?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    if input.protocol_version != 1 {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Version de protocole MLS non prise en charge."));
+    }
+    let bundle = decode_envelope(&input.bundle, 65_536)?;
+    let updated = sqlx::query("UPDATE device_key_bundles SET protocol_version=$1,bundle=$2,published_at=NOW(),expires_at=NOW()+INTERVAL '7 days' WHERE device_id=$3")
+        .bind(input.protocol_version).bind(bundle).bind(device_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if updated.rows_affected() != 1 {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Appareil introuvable."));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn bind_device(State(state): State<MessagingState>, Path(device_id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
