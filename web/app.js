@@ -155,7 +155,7 @@
   }
 
   function conversationTitle(conversation) {
-    if (conversation.kind === "group") return "Groupe privé";
+    if (conversation.kind === "group") return conversation.name || "Groupe privé";
     const other = (conversation.members || []).find(member => member.user_id !== currentUser?.id);
     return other?.username || "Utilisateur inconnu";
   }
@@ -437,10 +437,12 @@
           if (parsed.type === "attachment") attachmentMetadata = parsed;
           if (parsed.type === "lauwk_group_invitation") groupInvitation = parsed;
         } catch {}
-        if (groupInvitation && !message.sender_user_id === currentUser.id) {
-          // Defensive no-op: sender ownership is checked again by the API on acceptance.
-        }
-        if (groupInvitation) {
+        if (groupInvitation && message.sender_user_id === currentUser.id) {
+          const sent = document.createElement("p");
+          sent.className = "message-text";
+          sent.textContent = "Invitation de groupe envoyée à " + (groupInvitation.group_name || "un groupe privé") + ".";
+          item.append(sent);
+        } else if (groupInvitation) {
           const card = document.createElement("section");
           card.className = "group-invitation-card";
           const heading = document.createElement("strong");
