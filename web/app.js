@@ -1,102 +1,358 @@
 (() => {
-  const loginTab = document.querySelector("#login-tab");
-  const registerTab = document.querySelector("#register-tab");
-  const loginForm = document.querySelector("#login-panel");
-  const registerForm = document.querySelector("#register-panel");
-  const accountPanel = document.querySelector("#account-panel");
-  const statusBox = document.querySelector("#status");
-  const logoutButton = document.querySelector("#logout-button");
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const authView = $("#auth-view");
+  const appView = $("#app-view");
+  const loginTab = $("#login-tab");
+  const registerTab = $("#register-tab");
+  const loginForm = $("#login-panel");
+  const registerForm = $("#register-panel");
+  const authStatus = $("#auth-status");
+  const createDialog = $("#create-dialog");
+  const settingsDialog = $("#settings-dialog");
+  let currentUser = null;
+  let selectedMembers = [];
+  let activePage = "discussions";
+  let activeFilter = "all";
+  let conversations = [];
 
-  function showStatus(message, success = false) {
-    statusBox.textContent = message;
-    statusBox.classList.toggle("success", success);
-    statusBox.hidden = !message;
+  async function request(path, options = {}) {
+    const response = await fetch(path, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...options,
+      headers: {
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.headers || {})
+      }
+    });
+    if (response.status === 204) return null;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Une erreur est survenue.");
+    return data;
   }
 
-  function showTab(tab) {
+  function showAuthStatus(message, success = false) {
+    authStatus.textContent = message;
+    authStatus.classList.toggle("success", success);
+    authStatus.hidden = !message;
+  }
+
+  function setAuthTab(tab) {
     const registering = tab === "register";
-    loginTab.classList.toggle("is-active", !registering);
-    registerTab.classList.toggle("is-active", registering);
+    loginTab.classList.toggle("active", !registering);
+    registerTab.classList.toggle("active", registering);
     loginTab.setAttribute("aria-selected", String(!registering));
     registerTab.setAttribute("aria-selected", String(registering));
     loginForm.hidden = registering;
     registerForm.hidden = !registering;
-    accountPanel.hidden = true;
-    showStatus("");
-  }
-
-  async function request(path, payload) {
-    const response = await fetch("/api/auth/" + path, {
-      method: payload ? "POST" : "GET",
-      credentials: "same-origin",
-      headers: payload ? { "Content-Type": "application/json" } : {},
-      body: payload ? JSON.stringify(payload) : undefined
-    });
-    if (response.status === 204) return { ok: response.ok };
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Une erreur est survenue. Réessaie.");
-    return data;
+    $("#auth-title").textContent = registering ? "Créez votre espace." : "Ravi de vous revoir.";
+    showAuthStatus("");
   }
 
   function setBusy(form, busy) {
-    const button = form.querySelector('button[type="submit"]');
+    const button = $('button[type="submit"]', form);
     button.disabled = busy;
     button.setAttribute("aria-busy", String(busy));
   }
 
-  function showAccount(user) {
-    loginForm.hidden = true;
-    registerForm.hidden = true;
-    loginTab.hidden = true;
-    registerTab.hidden = true;
-    accountPanel.hidden = false;
-    document.querySelector("#account-name").textContent = user.username;
-    
-    showStatus("Connexion établie.", true);
+  function initials(username) {
+    return (username || "?").trim().slice(0, 1).toUpperCase();
   }
 
-  async function submitForm(form, path) {
-    const data = Object.fromEntries(new FormData(form).entries());
+  function showAccount(user) {
+    currentUser = user;
+    authView.hidden = true;
+    appView.hidden = false;
+    $("#profile-username").textContent = user.username;
+    $("#settings-username").textContent = user.username;
+    const initial = initials(user.username);
+    ["#nav-avatar", "#mobile-avatar", "#profile-avatar"].forEach(selector => {
+      $(selector).textContent = initial;
+      $(selector).setAttribute("aria-label", "Profil de " + user.username);
+    });
+    showPage("discussions");
+    loadConversations();
+  }
+
+  async function submitAuth(form, path) {
+    const payload = Object.fromEntries(new FormData(form).entries());
     setBusy(form, true);
-    showStatus("");
+    showAuthStatus("");
     try {
-      const result = await request(path, data);
+      const result = await request("/api/auth/" + path, {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
       showAccount(result.user);
     } catch (error) {
-      showStatus(error.message);
+      showAuthStatus(error.message);
     } finally {
       setBusy(form, false);
     }
   }
 
-  loginTab.addEventListener("click", () => showTab("login"));
-  registerTab.addEventListener("click", () => showTab("register"));
-  loginForm.addEventListener("submit", event => {
-    event.preventDefault();
-    submitForm(loginForm, "login");
-  });
-  registerForm.addEventListener("submit", event => {
-    event.preventDefault();
-    submitForm(registerForm, "register");
-  });
-  logoutButton.addEventListener("click", async () => {
-    logoutButton.disabled = true;
+  function showPage(page) {
+    activePage = page;
+    $$(".page").forEach(section => {
+      const selected = section.id === "page-" + page;
+      section.hidden = !selected;
+      section.classList.toggle("active", selected);
+    });
+    $$("[data-page]").forEach(button => {
+      const selected = button.dataset.page === page;
+      button.classList.toggle("active", selected);
+      if (selected) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+    if (page !== "discussions") $("#page-discussions").classList.remove("chat-open");
+  }
+
+  function conversationTitle(conversation) {
+    if (conversation.kind === "group") return "Groupe privé";
+    const other = (conversation.members || []).find(member => member.user_id !== currentUser?.id);
+    return other?.username || "Utilisateur inconnu";
+  }
+
+  function renderConversationList() {
+    const list = $("#conversation-list");
+    const query = $("#conversation-search").value.trim().toLocaleLowerCase();
+    const filtered = conversations.filter(conversation => {
+      const title = conversationTitle(conversation).toLocaleLowerCase();
+      const matchesQuery = !query || title.includes(query);
+      const matchesFilter = activeFilter === "all" || conversation.kind === activeFilter;
+      return matchesQuery && matchesFilter;
+    });
+
+    if (!filtered.length) {
+      list.innerHTML = "";
+      const empty = document.createElement("div");
+      empty.className = "list-empty";
+      const icon = document.createElement("span");
+      icon.className = "material-symbols-rounded";
+      icon.textContent = "forum";
+      const title = document.createElement("strong");
+      title.textContent = query ? "Aucun résultat" : "Vos discussions apparaîtront ici";
+      const description = document.createElement("p");
+      description.textContent = query
+        ? "Essayez un autre pseudonyme."
+        : "Commencez une conversation privée ou créez un groupe.";
+      empty.append(icon, title, description);
+      if (!query) {
+        const button = document.createElement("button");
+        button.className = "text-button";
+        button.type = "button";
+        button.textContent = "Créer une discussion ";
+        const arrow = document.createElement("span");
+        arrow.className = "material-symbols-rounded";
+        arrow.textContent = "arrow_forward";
+        button.append(arrow);
+        button.addEventListener("click", openCreateDialog);
+        empty.append(button);
+      }
+      list.append(empty);
+      return;
+    }
+
+    list.innerHTML = "";
+    filtered.forEach(conversation => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "conversation-item";
+      button.dataset.conversationId = conversation.id;
+      const avatar = document.createElement("span");
+      avatar.className = "conversation-avatar";
+      avatar.textContent = initials(conversationTitle(conversation));
+      const body = document.createElement("span");
+      body.className = "conversation-item-body";
+      const name = document.createElement("strong");
+      name.textContent = conversationTitle(conversation);
+      const detail = document.createElement("span");
+      detail.textContent = conversation.kind === "group"
+        ? (conversation.members?.length || 0) + " membres"
+        : "Conversation privée";
+      body.append(name, detail);
+      const kind = document.createElement("span");
+      kind.className = "material-symbols-rounded conversation-kind";
+      kind.textContent = conversation.kind === "group" ? "groups" : "lock";
+      button.append(avatar, body, kind);
+      button.addEventListener("click", () => openConversation(conversation));
+      list.append(button);
+    });
+  }
+
+  async function loadConversations() {
     try {
-      await request("logout", {});
-      loginTab.hidden = false;
-      registerTab.hidden = false;
+      conversations = await request("/api/conversations");
+      renderConversationList();
+    } catch (error) {
+      // The API intentionally requires a registered cryptographic device.
+      // Keep the empty state rather than suggesting that messages are available.
+      conversations = [];
+      renderConversationList();
+      const empty = $(".list-empty", $("#conversation-list"));
+      if (empty) {
+        const description = $("p", empty);
+        if (description) description.textContent =
+          "Initialisez d’abord les clés de cet appareil pour accéder à vos échanges. " + error.message;
+      }
+    }
+  }
+
+  function openConversation(conversation) {
+    $("#chat-title").textContent = conversationTitle(conversation);
+    $("#chat-subtitle").textContent = conversation.kind === "group"
+      ? (conversation.members?.length || 0) + " membres"
+      : "Conversation privée";
+    $("#chat-avatar").textContent = initials(conversationTitle(conversation));
+    $("#chat-header").hidden = false;
+    $("#chat-empty").hidden = true;
+    $("#message-area").hidden = false;
+    $("#composer").hidden = false;
+    $("#page-discussions").classList.add("chat-open");
+    $$(".conversation-item").forEach(item => {
+      item.classList.toggle("selected", item.dataset.conversationId === conversation.id);
+    });
+    // The crypto/WASM runtime is not yet connected to this view.
+    // No plaintext or placeholder message is ever submitted.
+  }
+
+  function openCreateDialog() {
+    selectedMembers = [];
+    renderSelectedMembers();
+    $("#member-input").value = "";
+    $("#create-error").textContent = "";
+    $("#start-conversation").disabled = true;
+    createDialog.showModal();
+    $("#member-input").focus();
+  }
+
+  function renderSelectedMembers() {
+    const container = $("#selected-members");
+    container.replaceChildren();
+    selectedMembers.forEach(username => {
+      const chip = document.createElement("span");
+      chip.className = "member-chip";
+      const label = document.createElement("span");
+      label.textContent = username;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Retirer " + username);
+      const icon = document.createElement("span");
+      icon.className = "material-symbols-rounded";
+      icon.textContent = "close";
+      remove.append(icon);
+      remove.addEventListener("click", () => {
+        selectedMembers = selectedMembers.filter(member => member !== username);
+        renderSelectedMembers();
+      });
+      chip.append(label, remove);
+      container.append(chip);
+    });
+  }
+
+  function addMember() {
+    const input = $("#member-input");
+    const username = input.value.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{1,22}[a-z0-9]$/.test(username)) {
+      $("#create-error").textContent = "Saisissez un pseudonyme valide (3 à 24 caractères).";
+      input.focus();
+      return;
+    }
+    if (username === currentUser?.username?.toLowerCase()) {
+      $("#create-error").textContent = "Vous ne pouvez pas vous ajouter à votre propre discussion.";
+      input.focus();
+      return;
+    }
+    if (!selectedMembers.includes(username)) selectedMembers.push(username);
+    $("#create-error").textContent = "";
+    input.value = "";
+    renderSelectedMembers();
+    // Creation remains locked until the client can establish and persist MLS state.
+    $("#start-conversation").disabled = true;
+  }
+
+  function openSettingsDialog(title, body) {
+    $("#settings-dialog-title").textContent = title;
+    const content = $("#settings-dialog-content");
+    content.replaceChildren();
+    const paragraph = document.createElement("p");
+    paragraph.textContent = body;
+    content.append(paragraph);
+    settingsDialog.showModal();
+  }
+
+  function applyTheme(theme) {
+    const selected = ["dark", "light", "system"].includes(theme) ? theme : "dark";
+    const root = document.documentElement;
+    if (selected === "light") root.dataset.theme = "light";
+    else if (selected === "dark") root.dataset.theme = "dark";
+    else delete root.dataset.theme;
+    $$(".theme-option").forEach(button => button.classList.toggle("active", button.dataset.theme === selected));
+    try { localStorage.setItem("lauwk-theme", selected); } catch {}
+  }
+
+  async function logout() {
+    const button = $("#logout-button");
+    button.disabled = true;
+    try {
+      await request("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
+      appView.hidden = true;
+      authView.hidden = false;
+      currentUser = null;
+      conversations = [];
       loginForm.reset();
       registerForm.reset();
-      showTab("login");
-      showStatus("Vous êtes déconnecté.", true);
+      setAuthTab("login");
+      showAuthStatus("Vous êtes déconnecté.", true);
     } catch (error) {
-      showStatus(error.message);
+      openSettingsDialog("Déconnexion impossible", error.message);
     } finally {
-      logoutButton.disabled = false;
+      button.disabled = false;
     }
-  });
+  }
 
-  request("me").then(result => showAccount(result.user)).catch(() => {
-    showTab("login");
+  loginTab.addEventListener("click", () => setAuthTab("login"));
+  registerTab.addEventListener("click", () => setAuthTab("register"));
+  loginForm.addEventListener("submit", event => { event.preventDefault(); submitAuth(loginForm, "login"); });
+  registerForm.addEventListener("submit", event => { event.preventDefault(); submitAuth(registerForm, "register"); });
+
+  $$("[data-page]").forEach(button => button.addEventListener("click", () => showPage(button.dataset.page)));
+  $("#create-button").addEventListener("click", openCreateDialog);
+  $("#empty-create").addEventListener("click", openCreateDialog);
+  $("#empty-create-main").addEventListener("click", openCreateDialog);
+  $("#add-member").addEventListener("click", addMember);
+  $("#member-input").addEventListener("keydown", event => {
+    if (event.key === "Enter") { event.preventDefault(); addMember(); }
+  });
+  $("#create-form").addEventListener("submit", event => event.preventDefault());
+  $("#conversation-search").addEventListener("input", renderConversationList);
+  $$(".list-tab").forEach(button => button.addEventListener("click", () => {
+    activeFilter = button.dataset.filter;
+    $$(".list-tab").forEach(tab => {
+      const selected = tab === button;
+      tab.classList.toggle("selected", selected);
+      tab.setAttribute("aria-selected", String(selected));
+    });
+    renderConversationList();
+  }));
+  $("#back-to-list").addEventListener("click", () => $("#page-discussions").classList.remove("chat-open"));
+  $("#call-button").addEventListener("click", () => openSettingsDialog("Appels", "Les appels audio et vidéo ne sont pas encore disponibles. Ce bouton est présent dans l’interface, mais aucun appel ne sera lancé."));
+  $("#attach-button").addEventListener("click", () => openSettingsDialog("Pièces jointes", "L’envoi de fichiers jusqu’à 500 Mo sera activé lorsque le chiffrement des pièces jointes et le transfert seront reliés à cette interface."));
+  $("#edit-profile-button").addEventListener("click", () => openSettingsDialog("Modifier le profil", "La modification du pseudonyme et de la photo de profil nécessite encore son API dédiée."));
+  $("#passkey-button").addEventListener("click", () => openSettingsDialog("Clés d’accès", "La gestion des passkeys n’est pas encore intégrée. Aucune clé ne peut être créée depuis cette version."));
+  $("#twofa-button").addEventListener("click", () => openSettingsDialog("Authentification à deux facteurs", "La configuration OTP et la liaison d’une passkey comme second facteur ne sont pas encore disponibles."));
+  $("#devices-button").addEventListener("click", () => openSettingsDialog("Appareils connectés", "La révocation des appareils existe côté API, mais l’enregistrement cryptographique et l’interface de gestion ne sont pas encore reliés."));
+  $("#blocked-button").addEventListener("click", () => openSettingsDialog("Comptes bloqués", "La gestion des comptes bloqués nécessite encore son API et son interface."));
+  $("#delete-account-button").addEventListener("click", () => openSettingsDialog("Supprimer le compte", "La suppression définitive et l’anonymisation des anciennes conversations doivent être implémentées côté serveur avant d’activer cette action."));
+  $("#logout-button").addEventListener("click", logout);
+  $$(".theme-option").forEach(button => button.addEventListener("click", () => applyTheme(button.dataset.theme)));
+
+  try { applyTheme(localStorage.getItem("lauwk-theme") || "dark"); } catch { applyTheme("dark"); }
+
+  request("/api/auth/me").then(result => showAccount(result.user)).catch(() => {
+    authView.hidden = false;
+    appView.hidden = true;
+    setAuthTab("login");
   });
 })();
