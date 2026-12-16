@@ -385,10 +385,42 @@
         deleted.textContent = "Message supprimé";
         item.append(deleted);
       } else {
-        const text = document.createElement("p");
-        text.className = "message-text";
-        text.textContent = message.localText || "Contenu local indisponible sur cet appareil.";
-        item.append(text);
+        let attachmentMetadata = null;
+        try {
+          const parsed = JSON.parse(message.localText || "");
+          if (parsed.type === "attachment") attachmentMetadata = parsed;
+        } catch {}
+        if (attachmentMetadata && message.attachment_ids?.includes(attachmentMetadata.attachment_id)) {
+          const card = document.createElement("div");
+          card.className = "attachment-card";
+          const fileIcon = document.createElement("span");
+          fileIcon.className = "material-symbols-rounded";
+          fileIcon.textContent = attachmentMetadata.mime_type?.startsWith("image/") ? "image" : "draft";
+          const details = document.createElement("div");
+          const name = document.createElement("strong");
+          name.textContent = attachmentMetadata.file_name || "Fichier";
+          const size = document.createElement("span");
+          size.textContent = (attachmentMetadata.plaintext_size / 1024 / 1024).toFixed(2) + " Mo";
+          details.append(name, size);
+          const download = document.createElement("button");
+          download.type = "button";
+          download.textContent = "Télécharger";
+          download.addEventListener("click", async () => {
+            download.disabled = true;
+            try { await downloadEncryptedAttachment(message, attachmentMetadata); }
+            catch (error) {
+              $("#crypto-status").hidden = false;
+              $("#crypto-status").textContent = "Téléchargement impossible : " + error.message;
+            } finally { download.disabled = false; }
+          });
+          card.append(fileIcon, details, download);
+          item.append(card);
+        } else {
+          const text = document.createElement("p");
+          text.className = "message-text";
+          text.textContent = message.localText || "Contenu local indisponible sur cet appareil.";
+          item.append(text);
+        }
       }
       if (message.reply_to_message_id) {
         const replied = messages.find(candidate => candidate.id === message.reply_to_message_id);
@@ -624,6 +656,161 @@
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Suppression impossible : " + error.message;
     }
+  }
+
+  function attachmentIv(prefix, index) {
+    const iv = new Uint8Array(12);
+    iv.set(prefix, 0);
+    new DataView(iv.buffer).setUint32(8, index, false);
+    return iv;
+  }
+
+  function attachmentAad(conversationId, attachmentId, index, count, size) {
+    return new TextEncoder().encode([conversationId, attachmentId, index, count, size].join(":"));
+  }
+
+  async function uploadEncryptedAttachment(file) {
+    if (!cryptoClient || !selectedConversation) return;
+    const attachButton = $("#attach-button");
+    const sendButton = $("#composer-send");
+    attachButton.disabled = true;
+    sendButton.disabled = true;
+    let uploadId = null;
+    try {
+      const config = await request("/api/attachments/config");
+      if (!file.size || file.size > config.max_file_bytes) {
+        throw new Error("Le fichier doit peser au maximum 500 Mo.");
+      }
+      const plainChunkSize = config.chunk_size - config.gcm_tag_bytes;
+      const chunkCount = Math.ceil(file.size / plainChunkSize);
+      const encryptedSize = file.size + chunkCount * config.gcm_tag_bytes;
+      const keyBytes = crypto.getRandomValues(new Uint8Array(32));
+      const noncePrefix = crypto.getRandomValues(new Uint8Array(8));
+      const key = await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt"]);
+      const upload = await request("/api/attachments/uploads", {
+        method: "POST",
+        body: JSON.stringify({
+          conversation_id: selectedConversation.id,
+          device_id: cryptoClient.deviceId,
+          size_bytes: encryptedSize,
+          sha256: null,
+        }),
+      });
+      uploadId = upload.id;
+      if (upload.chunk_size !== config.chunk_size || upload.chunk_count !== chunkCount) {
+        throw new Error("La configuration de transfert a changé. Réessayez.");
+      }
+      for (let index = 0; index < chunkCount; index++) {
+        const start = index * plainChunkSize;
+        const end = Math.min(file.size, start + plainChunkSize);
+        const plaintext = await file.slice(start, end).arrayBuffer();
+        const ciphertext = new Uint8Array(await crypto.subtle.encrypt({
+          name: "AES-GCM",
+          iv: attachmentIv(noncePrefix, index),
+          additionalData: attachmentAad(selectedConversation.id, upload.id, index, chunkCount, file.size),
+        }, key, plaintext));
+        const response = await fetch("/api/attachments/uploads/" + encodeURIComponent(upload.id) + "/chunks/" + index, {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: ciphertext,
+        });
+        if (!response.ok) {
+          let data = {};
+          try { data = await response.json(); } catch {}
+          const error = new Error(data.error || "Échec du transfert d’un bloc.");
+          error.status = response.status;
+          throw error;
+        }
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Transfert chiffré : " + Math.round((index + 1) / chunkCount * 100) + "%";
+      }
+      await request("/api/attachments/uploads/" + encodeURIComponent(upload.id), {
+        method: "POST", body: JSON.stringify({}),
+      });
+      const metadata = {
+        type: "attachment",
+        attachment_id: upload.id,
+        key: cryptoClient.encodeEnvelope(keyBytes),
+        nonce_prefix: cryptoClient.encodeEnvelope(noncePrefix),
+        file_name: file.name,
+        mime_type: file.type || "application/octet-stream",
+        plaintext_size: file.size,
+        plaintext_chunk_size: plainChunkSize,
+        chunk_size: config.chunk_size,
+        chunk_count: chunkCount,
+      };
+      const messageId = crypto.randomUUID();
+      const encrypted = await cryptoClient.encryptMessage(
+        selectedConversation.id,
+        new TextEncoder().encode(JSON.stringify(metadata)),
+        messageId,
+      );
+      const envelope = cryptoClient.wrapEnvelope("application", encrypted);
+      const result = await request("/api/conversations/" + encodeURIComponent(selectedConversation.id) + "/messages", {
+        method: "POST",
+        body: JSON.stringify({
+          id: messageId,
+          device_id: cryptoClient.deviceId,
+          protocol_version: 1,
+          envelope: cryptoClient.encodeEnvelope(envelope),
+          reply_to_message_id: replyTarget?.id || null,
+          attachment_ids: [upload.id],
+        }),
+      });
+      await cryptoClient.markProcessed(selectedConversation.id, messageVersionKey(result));
+      replyTarget = null;
+      $("#reply-preview").hidden = true;
+      $("#crypto-status").hidden = true;
+      await loadConversationMessages(selectedConversation);
+    } catch (error) {
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Transfert impossible : " + error.message;
+    } finally {
+      attachButton.disabled = false;
+      sendButton.disabled = false;
+      $("#attachment-input").value = "";
+    }
+  }
+
+  async function downloadEncryptedAttachment(message, metadata) {
+    if (!message.attachment_ids?.includes(metadata.attachment_id)) {
+      throw new Error("Cette pièce jointe n’est pas liée à ce message.");
+    }
+    const keyBytes = cryptoClient.decodeBundle(metadata.key);
+    const noncePrefix = cryptoClient.decodeBundle(metadata.nonce_prefix);
+    if (keyBytes.length !== 32 || noncePrefix.length !== 8) throw new Error("Clé de fichier invalide.");
+    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["decrypt"]);
+    const chunks = [];
+    let total = 0;
+    for (let index = 0; index < metadata.chunk_count; index++) {
+      const response = await fetch("/api/attachments/" + encodeURIComponent(metadata.attachment_id) + "/chunks/" + index, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Impossible de récupérer le bloc " + (index + 1) + ".");
+      const ciphertext = await response.arrayBuffer();
+      const plaintext = await crypto.subtle.decrypt({
+        name: "AES-GCM",
+        iv: attachmentIv(noncePrefix, index),
+        additionalData: attachmentAad(message.conversation_id || selectedConversation.id, metadata.attachment_id, index, metadata.chunk_count, metadata.plaintext_size),
+      }, key, ciphertext);
+      chunks.push(plaintext);
+      total += plaintext.byteLength;
+      $("#crypto-status").hidden = false;
+      $("#crypto-status").textContent = "Déchiffrement du fichier : " + Math.round((index + 1) / metadata.chunk_count * 100) + "%";
+    }
+    if (total !== metadata.plaintext_size) throw new Error("La taille du fichier déchiffré est incorrecte.");
+    const blob = new Blob(chunks, { type: metadata.mime_type || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = metadata.file_name || "fichier";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    $("#crypto-status").hidden = true;
   }
 
   async function sendChatMessage() {
@@ -1247,6 +1434,11 @@
   });
   $("#call-button").addEventListener("click", startCall);
   $("#composer-send").addEventListener("click", sendChatMessage);
+  $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
+  $("#attachment-input").addEventListener("change", event => {
+    const file = event.target.files?.[0];
+    if (file) uploadEncryptedAttachment(file);
+  });
   $("#accept-call-button").addEventListener("click", acceptIncomingCall);
   $("#hangup-call-button").addEventListener("click", () => teardownCall(true));
   $("#close-call-dialog").addEventListener("click", () => teardownCall(true));
