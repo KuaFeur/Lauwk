@@ -1,6 +1,6 @@
 use openmls::prelude::{
     tls_codec::{DeserializeBytes, Serialize},
-    BasicCredential, Ciphersuite, CredentialWithKey, Extensions, GroupId, KeyPackage,
+    BasicCredential, Ciphersuite, CredentialType, CredentialWithKey, Extensions, GroupId, KeyPackage,
     KeyPackageIn, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn,
     MlsMessageIn, ProcessedMessageContent, ProcessedWelcome, ProtocolVersion,
 };
@@ -128,7 +128,7 @@ impl LauwkCryptoState {
 
     /// Add one validated PQ KeyPackage. The caller must persist the pending snapshot,
     /// deliver commit and welcome, then call merge_pending_commit after server acceptance.
-    pub fn add_member(&self, conversation_id: Vec<u8>, key_package_bytes: Vec<u8>) -> Result<JsValue, JsValue> {
+    pub fn add_member(&self, conversation_id: Vec<u8>, key_package_bytes: Vec<u8>, expected_identity: Vec<u8>) -> Result<JsValue, JsValue> {
         let group_id = checked_group_id(&conversation_id)?;
         let key_package_in = KeyPackageIn::tls_deserialize_exact_bytes(&key_package_bytes)
             .map_err(|error| JsValue::from_str(&format!("invalid KeyPackage encoding: {error:?}")))?;
@@ -136,6 +136,15 @@ impl LauwkCryptoState {
             .map_err(|error| JsValue::from_str(&format!("invalid PQ KeyPackage: {error:?}")))?;
         if key_package.ciphersuite() != PQ_SUITE {
             return Err(JsValue::from_str("KeyPackage does not use the required post-quantum ciphersuite"));
+        }
+        let credential = key_package.leaf_node().credential();
+        if credential.credential_type() != CredentialType::Basic {
+            return Err(JsValue::from_str("Only BasicCredential identities are accepted"));
+        }
+        let basic_credential = BasicCredential::tls_deserialize_exact_bytes(credential.serialized_content())
+            .map_err(|error| JsValue::from_str(&format!("invalid BasicCredential: {error:?}")))?;
+        if basic_credential.identity() != expected_identity {
+            return Err(JsValue::from_str("KeyPackage identity does not match the account and device being invited"));
         }
         let signer = self.signer()?;
         let mut group = MlsGroup::load(self.provider.storage(), &group_id)
