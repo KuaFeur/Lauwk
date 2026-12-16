@@ -657,6 +657,10 @@ async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<U
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Appareil introuvable."));}
     sqlx::query("UPDATE sessions SET expires_at=NOW() WHERE device_id=$1")
         .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    sqlx::query("DELETE FROM conversation_device_join_locks WHERE locked_by_device_id=$1")
+        .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
+    sqlx::query("DELETE FROM conversation_devices WHERE device_id=$1")
+        .bind(device_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
 }
