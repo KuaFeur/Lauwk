@@ -198,7 +198,6 @@
         method: "POST",
         body: JSON.stringify({
           challenge_id: pendingLogin.challengeId,
-          username: pendingLogin.username,
           password: pendingLogin.password,
           otp: $("#login-second-factor-code").value.trim(),
         }),
