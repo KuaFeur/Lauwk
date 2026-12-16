@@ -234,6 +234,12 @@
   async function loadConversations() {
     try {
       conversations = await request("/api/conversations");
+      if (cryptoClient) {
+        await Promise.all(conversations.filter(item => item.kind === "group" && !item.name).map(async item => {
+          try { item.name = await cryptoClient.loadLocalMessage("group-name:" + item.id) || undefined; }
+          catch {}
+        }));
+      }
       renderConversationList();
     } catch (error) {
       // The API intentionally requires a registered cryptographic device.
@@ -459,6 +465,7 @@
             if (metadata.length <= 128) {
               $("#chat-title").textContent = metadata;
               conversation.name = metadata;
+              try { await cryptoClient.saveLocalMessage("group-name:" + conversation.id, metadata); } catch {}
               renderConversationList();
             }
           }
@@ -511,6 +518,7 @@
               const joined = await request("/api/group-invitations/" + encodeURIComponent(groupInvitation.invitation_id) + "/accept", {
                 method: "POST", body: JSON.stringify({}),
               });
+              await cryptoClient.saveLocalMessage("group-name:" + joined.conversation_id, groupInvitation.group_name || "Groupe privé");
               await loadConversations();
               const target = conversations.find(item => item.id === joined.conversation_id);
               if (target) {
@@ -1065,6 +1073,7 @@
           body: JSON.stringify({ members: selectedMembers, device_id: cryptoClient.deviceId }),
         });
         conversation.name = groupName;
+        await cryptoClient.saveLocalMessage("group-name:" + conversation.id, groupName);
         // A group invite is delivered as an encrypted card in a private DM.
         // The recipient is not added to the group until they explicitly accept.
         for (const username of selectedMembers) {
