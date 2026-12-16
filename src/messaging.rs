@@ -229,11 +229,11 @@ struct NewUploadRequest {
 #[derive(Deserialize)]
 struct MessageQuery { before: Option<Uuid> }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 #[derive(Serialize)]
 struct IceServersResponse { ice_servers: Vec<serde_json::Value>, turn_configured: bool }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CallRequest { conversation_id: Uuid, call_type: String }
 
 #[derive(Deserialize)]
