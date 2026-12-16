@@ -1018,7 +1018,7 @@ async fn list_incoming_calls(State(state): State<MessagingState>, headers: Heade
 
 async fn list_recent_calls(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<CallHistoryItem>>, ApiError> {
     let _ = sqlx::query("UPDATE calls SET status='missed',ended_at=NOW() WHERE status='ringing' AND created_at<NOW()-INTERVAL '90 seconds'").execute(&state.pool).await;
-    let user_id = current_account(&state, &headers).await?.0;
+    let user_id = current_user(&state, &headers).await?;
     let rows = sqlx::query("SELECT c.id,c.conversation_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS peer_username,CASE WHEN c.caller_user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction,c.call_type,c.status,c.created_at::text AS created_at,c.answered_at::text AS answered_at,c.ended_at::text AS ended_at FROM calls c JOIN users u ON u.id=CASE WHEN c.caller_user_id=$1 THEN c.callee_user_id ELSE c.caller_user_id END WHERE c.caller_user_id=$1 OR c.callee_user_id=$1 ORDER BY c.created_at DESC LIMIT 100")
         .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
     let items = rows.into_iter().map(|r| Ok(CallHistoryItem {
@@ -1037,7 +1037,7 @@ async fn list_recent_calls(State(state): State<MessagingState>, headers: HeaderM
 
 async fn send_call_signal(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, headers: HeaderMap, Json(input): Json<CallSignalRequest>) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
-    let user_id = current_account(&state, &headers).await?.0;
+    let user_id = current_user(&state, &headers).await?;
     if !matches!(input.kind.as_str(), "offer" | "answer" | "ice") {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "Signal d’appel invalide."));
     }
@@ -1062,7 +1062,7 @@ async fn send_call_signal(State(state): State<MessagingState>, Path(call_id): Pa
 }
 
 async fn list_call_signals(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, Query(query): Query<CallSignalQuery>, headers: HeaderMap) -> Result<Json<CallSignalBatch>, ApiError> {
-    let user_id = current_account(&state, &headers).await?.0;
+    let user_id = current_user(&state, &headers).await?;
     let participant: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM calls WHERE id=$1 AND (caller_user_id=$2 OR callee_user_id=$2))")
         .bind(call_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if !participant { return Err(ApiError::new(StatusCode::NOT_FOUND, "Appel introuvable.")); }
@@ -1082,7 +1082,7 @@ async fn list_call_signals(State(state): State<MessagingState>, Path(call_id): P
 
 async fn answer_call(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
-    let user_id = current_account(&state, &headers).await?.0;
+    let user_id = current_user(&state, &headers).await?;
     let result = sqlx::query("UPDATE calls SET status='active',answered_at=NOW() WHERE id=$1 AND callee_user_id=$2 AND status='ringing' AND created_at>NOW()-INTERVAL '90 seconds'")
         .bind(call_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0 { return Err(ApiError::new(StatusCode::CONFLICT, "Cet appel n’est plus disponible.")); }
@@ -1091,7 +1091,7 @@ async fn answer_call(State(state): State<MessagingState>, Path(call_id): Path<Uu
 
 async fn end_call(State(state): State<MessagingState>, Path(call_id): Path<Uuid>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
-    let user_id = current_account(&state, &headers).await?.0;
+    let user_id = current_user(&state, &headers).await?;
     let result = sqlx::query("UPDATE calls SET status=CASE WHEN status='ringing' AND callee_user_id=$2 THEN 'missed' ELSE 'ended' END,ended_at=NOW() WHERE id=$1 AND (caller_user_id=$2 OR callee_user_id=$2) AND status IN ('ringing','active')")
         .bind(call_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0 { return Err(ApiError::new(StatusCode::NOT_FOUND, "Appel introuvable ou déjà terminé.")); }
