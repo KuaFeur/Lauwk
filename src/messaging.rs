@@ -408,7 +408,7 @@ async fn require_device(
 
 
 async fn list_blocks(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<BlockItem>>, ApiError> {
-    let user_id = current_user(&state, &headers).await?;
+    let user_id = current_account(&state, &headers).await?.0;
     let rows = sqlx::query("SELECT u.username, b.created_at::text AS blocked_at FROM user_blocks b JOIN users u ON u.id=b.blocked_user_id WHERE b.blocker_user_id=$1 AND u.disabled_at IS NULL ORDER BY b.created_at DESC")
         .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
     let items = rows.into_iter().map(|row| Ok(BlockItem {
@@ -420,7 +420,7 @@ async fn list_blocks(State(state): State<MessagingState>, headers: HeaderMap) ->
 
 async fn create_block(State(state): State<MessagingState>, headers: HeaderMap, Json(input): Json<BlockRequest>) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
-    let user_id = current_user(&state, &headers).await?;
+    let user_id = current_account(&state, &headers).await?.0;
     let username = input.username.trim().to_ascii_lowercase();
     if !(3..=24).contains(&username.len()) || !username.is_ascii()
         || !username.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
@@ -441,7 +441,7 @@ async fn create_block(State(state): State<MessagingState>, headers: HeaderMap, J
 
 async fn remove_block(State(state): State<MessagingState>, Path(username): Path<String>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
     require_origin(&state, &headers)?;
-    let user_id = current_user(&state, &headers).await?;
+    let user_id = current_account(&state, &headers).await?.0;
     let normalized = username.trim().to_ascii_lowercase();
     let result = sqlx::query("DELETE FROM user_blocks b USING users u WHERE b.blocker_user_id=$1 AND b.blocked_user_id=u.id AND u.username=$2")
         .bind(user_id).bind(normalized).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
