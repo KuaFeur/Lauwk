@@ -835,11 +835,22 @@ async fn create_group_invitation(
     if already_member {
         return Err(ApiError::new(StatusCode::CONFLICT, "Cette personne est déjà membre du groupe."));
     }
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    sqlx::query("SELECT id FROM conversations WHERE id=$1 FOR UPDATE")
+        .bind(conversation_id).fetch_optional(&mut *tx).await.map_err(|_| ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Groupe introuvable."))?;
+    let occupied: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM conversation_members WHERE conversation_id=$1 AND left_at IS NULL) + (SELECT COUNT(*) FROM group_invitations WHERE conversation_id=$1 AND status='pending' AND expires_at>NOW())"
+    ).bind(conversation_id).fetch_one(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    if occupied >= MAX_GROUP_MEMBERS as i64 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "Ce groupe a atteint sa limite de 100 membres et invitations."));
+    }
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO group_invitations(id,conversation_id,inviter_user_id,invitee_user_id) VALUES($1,$2,$3,$4) ON CONFLICT(conversation_id,invitee_user_id) WHERE status='pending' DO UPDATE SET id=EXCLUDED.id,inviter_user_id=EXCLUDED.inviter_user_id,created_at=NOW(),expires_at=NOW()+INTERVAL '14 days',responded_at=NULL"
     ).bind(id).bind(conversation_id).bind(inviter_id).bind(invitee_id)
-      .execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+      .execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok((StatusCode::CREATED, Json(GroupInvitationResponse { id, conversation_id, username: canonical_username })))
 }
 
