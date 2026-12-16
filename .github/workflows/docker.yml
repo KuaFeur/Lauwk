@@ -233,6 +233,7 @@ jobs:
           token3="$(register_account "$user2" recreated)"
           test -n "$token3"
           curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth1" | jq -e --arg group "$group_id" 'any(.[]; .id == $group and .kind == "group" and (.members | length == 1))'
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth1" | jq -e --arg conversation "$conversation" 'any(.[]; .id == $conversation and any(.members[]; .username == "Utilisateur inconnu"))'
           removals="$(curl --fail --silent --show-error --request POST "http://127.0.0.1:6410/api/conversations/$group_id/member-removals/claim" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}')"
           jq -e --arg device "$device2" 'length == 1 and .[0].removed_device_id == $device' <<< "$removals"
           removal_id="$(jq -r '.[0].id' <<< "$removals")"
