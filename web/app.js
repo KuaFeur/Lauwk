@@ -15,6 +15,14 @@
   let activePage = "discussions";
   let activeFilter = "all";
   let conversations = [];
+  let selectedConversation = null;
+  let activeCall = null;
+  let pendingIncomingCall = null;
+  let callConnection = null;
+  let localCallStream = null;
+  let callSignalCursor = 0;
+  let callSignalTimer = null;
+  let incomingCallTimer = null;
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -74,6 +82,8 @@
     showPage("discussions");
     loadProfile();
     loadConversations();
+    if (incomingCallTimer) clearInterval(incomingCallTimer);
+    incomingCallTimer = setInterval(pollIncomingCalls, 2500);
   }
 
   async function submitAuth(form, path) {
@@ -107,6 +117,7 @@
       else button.removeAttribute("aria-current");
     });
     if (page !== "discussions") $("#page-discussions").classList.remove("chat-open");
+    if (page === "calls") loadCallHistory();
   }
 
   function conversationTitle(conversation) {
@@ -201,6 +212,7 @@
   }
 
   function openConversation(conversation) {
+    selectedConversation = conversation;
     $("#chat-title").textContent = conversationTitle(conversation);
     $("#chat-subtitle").textContent = conversation.kind === "group"
       ? (conversation.members?.length || 0) + " membres"
@@ -216,6 +228,185 @@
     });
     // The crypto/WASM runtime is not yet connected to this view.
     // No plaintext or placeholder message is ever submitted.
+  }
+
+  async function sendCallSignal(kind, payload) {
+    if (!activeCall) return;
+    await request("/api/calls/" + encodeURIComponent(activeCall.id) + "/signals", {
+      method: "POST", body: JSON.stringify({ kind, payload })
+    });
+  }
+
+  async function prepareCallPeer(initiator) {
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+      throw new Error("Les appels WebRTC ne sont pas pris en charge par ce navigateur.");
+    }
+    localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    callConnection = new RTCPeerConnection({
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+    });
+    localCallStream.getTracks().forEach(track => callConnection.addTrack(track, localCallStream));
+    callConnection.ontrack = event => {
+      $("#remote-audio").srcObject = event.streams[0];
+      $("#call-dialog-status").textContent = "Appel connecté.";
+    };
+    callConnection.onicecandidate = event => {
+      if (event.candidate) sendCallSignal("ice", event.candidate.toJSON()).catch(error => {
+        $("#call-dialog-status").textContent = error.message;
+      });
+    };
+    callConnection.onconnectionstatechange = () => {
+      if (callConnection && ["failed", "disconnected"].includes(callConnection.connectionState)) {
+        $("#call-dialog-status").textContent = "Connexion interrompue.";
+      }
+    };
+    if (initiator) {
+      const offer = await callConnection.createOffer();
+      await callConnection.setLocalDescription(offer);
+      await sendCallSignal("offer", callConnection.localDescription.toJSON());
+    }
+  }
+
+  async function pollCallSignals() {
+    if (!activeCall || !callConnection) return;
+    try {
+      const signals = await request("/api/calls/" + encodeURIComponent(activeCall.id) + "/signals?after=" + callSignalCursor);
+      for (const signal of signals) {
+        callSignalCursor = Math.max(callSignalCursor, signal.id);
+        if (signal.kind === "offer" && !activeCall.initiator) {
+          await callConnection.setRemoteDescription(signal.payload);
+          const answer = await callConnection.createAnswer();
+          await callConnection.setLocalDescription(answer);
+          await sendCallSignal("answer", callConnection.localDescription.toJSON());
+        } else if (signal.kind === "answer" && activeCall.initiator) {
+          await callConnection.setRemoteDescription(signal.payload);
+        } else if (signal.kind === "ice" && signal.payload) {
+          try { await callConnection.addIceCandidate(signal.payload); } catch {}
+        }
+      }
+    } catch (error) {
+      $("#call-dialog-status").textContent = error.message;
+    }
+  }
+
+  function beginCallSignalPolling() {
+    if (callSignalTimer) clearInterval(callSignalTimer);
+    callSignalTimer = setInterval(pollCallSignals, 900);
+  }
+
+  async function startCall() {
+    if (!selectedConversation || selectedConversation.kind !== "direct") {
+      openSettingsDialog("Appel indisponible", "Les appels sont disponibles dans les conversations individuelles.");
+      return;
+    }
+    if (activeCall) return;
+    const button = $("#call-button");
+    button.disabled = true;
+    try {
+      const created = await request("/api/calls", {
+        method: "POST",
+        body: JSON.stringify({ conversation_id: selectedConversation.id, call_type: "audio" })
+      });
+      activeCall = { ...created, initiator: true };
+      callSignalCursor = 0;
+      $("#call-dialog-title").textContent = conversationTitle(selectedConversation);
+      $("#call-dialog-status").textContent = "Appel en cours…";
+      $("#accept-call-button").hidden = true;
+      $("#hangup-call-button").hidden = false;
+      $("#call-dialog").showModal();
+      await prepareCallPeer(true);
+      beginCallSignalPolling();
+    } catch (error) {
+      await teardownCall(false);
+      openSettingsDialog("Impossible de lancer l’appel", error.message);
+    } finally { button.disabled = false; }
+  }
+
+  async function pollIncomingCalls() {
+    if (!currentUser || activeCall || pendingIncomingCall) return;
+    try {
+      const incoming = await request("/api/calls/incoming");
+      if (!incoming.length) return;
+      pendingIncomingCall = incoming[0];
+      $("#call-dialog-title").textContent = pendingIncomingCall.caller_username;
+      $("#call-dialog-status").textContent = "Appel audio entrant.";
+      $("#accept-call-button").hidden = false;
+      $("#hangup-call-button").hidden = true;
+      $("#call-dialog").showModal();
+    } catch {}
+  }
+
+  async function acceptIncomingCall() {
+    if (!pendingIncomingCall) return;
+    const incoming = pendingIncomingCall;
+    pendingIncomingCall = null;
+    activeCall = { id: incoming.id, conversation_id: incoming.conversation_id, call_type: incoming.call_type, initiator: false };
+    callSignalCursor = 0;
+    $("#accept-call-button").hidden = true;
+    $("#hangup-call-button").hidden = false;
+    $("#call-dialog-status").textContent = "Connexion à l’appel…";
+    try {
+      await request("/api/calls/" + encodeURIComponent(activeCall.id) + "/answer", { method: "POST", body: JSON.stringify({}) });
+      await prepareCallPeer(false);
+      beginCallSignalPolling();
+    } catch (error) {
+      $("#call-dialog-status").textContent = error.message;
+      await teardownCall(true);
+    }
+  }
+
+  async function teardownCall(notifyServer = true) {
+    const call = activeCall;
+    activeCall = null;
+    pendingIncomingCall = null;
+    if (callSignalTimer) clearInterval(callSignalTimer);
+    callSignalTimer = null;
+    if (callConnection) { callConnection.ontrack = null; callConnection.onicecandidate = null; callConnection.close(); }
+    callConnection = null;
+    if (localCallStream) localCallStream.getTracks().forEach(track => track.stop());
+    localCallStream = null;
+    $("#remote-audio").srcObject = null;
+    $("#call-dialog").close();
+    if (call && notifyServer) {
+      try { await request("/api/calls/" + encodeURIComponent(call.id) + "/end", { method: "POST", body: JSON.stringify({}) }); } catch {}
+    }
+    if (activePage === "calls") loadCallHistory();
+  }
+
+  async function loadCallHistory() {
+    const container = $("#call-history");
+    if (!container || !currentUser) return;
+    container.replaceChildren();
+    try {
+      const calls = await request("/api/calls/recent");
+      if (!calls.length) {
+        const empty = document.createElement("p");
+        empty.textContent = "Aucun appel pour le moment.";
+        container.append(empty);
+        return;
+      }
+      calls.forEach(call => {
+        const row = document.createElement("article");
+        row.className = "call-history-item";
+        const icon = document.createElement("span");
+        icon.className = "material-symbols-rounded";
+        icon.textContent = call.direction === "outgoing" ? "call_made" : "call_received";
+        const details = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = call.peer_username;
+        const meta = document.createElement("span");
+        const date = new Date(call.created_at);
+        const status = call.status === "missed" ? "Manqué" : call.status === "ended" ? "Terminé" : call.status === "active" ? "En cours" : "Sans réponse";
+        meta.textContent = status + " · " + (Number.isNaN(date.getTime()) ? "" : date.toLocaleString("fr-FR"));
+        details.append(title, meta);
+        row.append(icon, details);
+        container.append(row);
+      });
+    } catch (error) {
+      const message = document.createElement("p");
+      message.textContent = error.message;
+      container.append(message);
+    }
   }
 
   function openCreateDialog() {
@@ -506,6 +697,9 @@
       authView.hidden = false;
       currentUser = null;
       conversations = [];
+      if (incomingCallTimer) clearInterval(incomingCallTimer);
+      incomingCallTimer = null;
+      await teardownCall(true);
       loginForm.reset();
       registerForm.reset();
       setAuthTab("login");
@@ -542,7 +736,10 @@
     renderConversationList();
   }));
   $("#back-to-list").addEventListener("click", () => $("#page-discussions").classList.remove("chat-open"));
-  $("#call-button").addEventListener("click", () => openSettingsDialog("Appels", "Les appels audio et vidéo ne sont pas encore disponibles. Ce bouton est présent dans l’interface, mais aucun appel ne sera lancé."));
+  $("#call-button").addEventListener("click", startCall);
+  $("#accept-call-button").addEventListener("click", acceptIncomingCall);
+  $("#hangup-call-button").addEventListener("click", () => teardownCall(true));
+  $("#close-call-dialog").addEventListener("click", () => teardownCall(true));
   $("#attach-button").addEventListener("click", () => openSettingsDialog("Pièces jointes", "L’envoi de fichiers jusqu’à 500 Mo sera activé lorsque le chiffrement des pièces jointes et le transfert seront reliés à cette interface."));
   $("#edit-profile-button").addEventListener("click", openProfileEditor);
   $("#edit-avatar-button").addEventListener("click", openProfileEditor);
