@@ -1117,6 +1117,18 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     require_device(&state,user_id,input.device_id,&headers).await?;
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
+    let pending_member_removal: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM group_member_removal_events WHERE conversation_id=$1 AND processed_at IS NULL)"
+    ).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+    if pending_member_removal {
+        let role: String = sqlx::query_scalar(
+            "SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL"
+        ).bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
+        let is_commit = envelope.get(..5) == Some(&[0x4c, 0x57, 0x4b, 0x31, 0x02][..]);
+        if role != "owner" || !is_commit {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Le groupe attend son renouvellement cryptographique avant tout nouvel envoi."));
+        }
+    }
     if let Some(target_device_id) = input.recipient_device_id {
         if envelope.get(..5) != Some(&[0x4c, 0x57, 0x4b, 0x31, 0x03][..]) {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une invitation d’appareil doit contenir un Welcome MLS."));
