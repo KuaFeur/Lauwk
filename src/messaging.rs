@@ -894,7 +894,7 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
     if let Some(target_device_id) = input.recipient_device_id {
-        if envelope.get(..5) != Some(&[0x4c, 0x57, 0x4b, 0x31, 0x03]) {
+        if envelope.get(..5) != Some(&[0x4c, 0x57, 0x4b, 0x31, 0x03][..]) {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une invitation d’appareil doit contenir un Welcome MLS."));
         }
         let target_valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices d JOIN conversation_members cm ON cm.user_id=d.user_id AND cm.conversation_id=$1 AND cm.left_at IS NULL WHERE d.id=$2 AND d.revoked_at IS NULL AND d.id<>$3)")
