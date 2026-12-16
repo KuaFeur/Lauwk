@@ -1018,6 +1018,7 @@ async fn list_incoming_calls(State(state): State<MessagingState>, headers: Heade
 
 async fn list_recent_calls(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<CallHistoryItem>>, ApiError> {
     let _ = sqlx::query("UPDATE calls SET status='missed',ended_at=NOW() WHERE status='ringing' AND created_at<NOW()-INTERVAL '90 seconds'").execute(&state.pool).await;
+    let _ = sqlx::query("DELETE FROM call_signals WHERE call_id IN (SELECT id FROM calls WHERE status IN ('missed','ended','declined') AND ended_at<NOW()-INTERVAL '1 minute')").execute(&state.pool).await;
     let user_id = current_user(&state, &headers).await?;
     let rows = sqlx::query("SELECT c.id,c.conversation_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS peer_username,CASE WHEN c.caller_user_id=$1 THEN 'outgoing' ELSE 'incoming' END AS direction,c.call_type,c.status,c.created_at::text AS created_at,c.answered_at::text AS answered_at,c.ended_at::text AS ended_at FROM calls c JOIN users u ON u.id=CASE WHEN c.caller_user_id=$1 THEN c.callee_user_id ELSE c.caller_user_id END WHERE c.caller_user_id=$1 OR c.callee_user_id=$1 ORDER BY c.created_at DESC LIMIT 100")
         .bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
@@ -1095,6 +1096,7 @@ async fn end_call(State(state): State<MessagingState>, Path(call_id): Path<Uuid>
     let result = sqlx::query("UPDATE calls SET status=CASE WHEN status='ringing' AND callee_user_id=$2 THEN 'missed' ELSE 'ended' END,ended_at=NOW() WHERE id=$1 AND (caller_user_id=$2 OR callee_user_id=$2) AND status IN ('ringing','active')")
         .bind(call_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0 { return Err(ApiError::new(StatusCode::NOT_FOUND, "Appel introuvable ou déjà terminé.")); }
+    sqlx::query("DELETE FROM call_signals WHERE call_id=$1").bind(call_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
 }
 
