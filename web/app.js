@@ -34,6 +34,7 @@
   let replyTarget = null;
   let reactionsByMessage = new Map();
   const joinedDeviceConversations = new Set();
+  const conversationCryptoErrors = new Map();
   const deviceSyncAt = new Map();
 
   async function request(path, options = {}) {
@@ -543,9 +544,22 @@
               $("#crypto-status").textContent = "Conversation prête, mais le renouvellement de la clé d’invitation a échoué : " + refreshError.message;
             }
           } catch (error) {
+            let detail = error.message;
+            try {
+              // A rejected Welcome may have consumed the one-time init key. Publish a
+              // fresh KeyPackage before asking the inviter to create a replacement Welcome.
+              await cryptoClient.refreshKeyPackage();
+            } catch (refreshError) {
+              detail += " · Renouvellement de la clé impossible : " + refreshError.message;
+            }
+            try {
+              await cryptoClient.markProcessed(conversation.id, key);
+            } catch (persistError) {
+              detail += " · Sauvegarde de l’état impossible : " + persistError.message;
+            }
+            conversationCryptoErrors.set(conversation.id, detail);
             $("#crypto-status").hidden = false;
-            $("#crypto-status").textContent = "Réception de l’invitation chiffrée impossible : " + error.message;
-            // Keep the Welcome unprocessed so a transient failure can be retried.
+            $("#crypto-status").textContent = "Invitation chiffrée refusée : " + detail;
           }
         } else {
           await cryptoClient.markProcessed(conversation.id, key);
@@ -829,8 +843,12 @@
       const groupReady = hasGroup && messages.length > 0;
       if (!groupReady) {
         $("#crypto-status").hidden = false;
-        $("#crypto-status").textContent = "En attente d’une invitation chiffrée depuis un appareil déjà membre de cette conversation.";
+        const cryptoError = conversationCryptoErrors.get(conversation.id);
+        $("#crypto-status").textContent = cryptoError
+          ? "Invitation précédente refusée : " + cryptoError + " · Une nouvelle invitation est demandée."
+          : "En attente d’une invitation chiffrée depuis un appareil déjà membre de cette conversation.";
       } else {
+        conversationCryptoErrors.delete(conversation.id);
         $("#crypto-status").hidden = true;
       }
       reactionsByMessage = new Map();
