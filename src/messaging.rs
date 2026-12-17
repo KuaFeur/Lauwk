@@ -369,6 +369,7 @@ pub fn router(state: MessagingState) -> Router {
         .route("/messages/{id}/reactions", get(list_reactions).post(add_reaction))
         .route("/conversations/{id}/reactions", get(list_conversation_reactions))
         .route("/conversations/{id}/device-joins/claim", post(claim_device_joins).delete(release_device_joins))
+        .route("/conversations/{id}/device-joins/request", post(request_device_join_retry))
         .route("/conversations/{id}/devices/self", post(mark_current_device_joined))
         .route("/reactions/{id}", delete(remove_reaction))
         .route("/calls/ice-servers", get(get_ice_servers))
@@ -940,8 +941,30 @@ async fn mark_current_device_joined(
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Appareil non enregistré."))?;
     require_device(&state, user_id, device_id, &headers).await?;
     require_member(&state, user_id, conversation_id).await?;
-    sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id,welcome_acked_at) VALUES($1,$2,$3,NOW()) ON CONFLICT(conversation_id,device_id) DO UPDATE SET welcome_acked_at=NOW(),invitation_sent_at=NULL")
         .bind(conversation_id).bind(device_id).bind(user_id).execute(&state.pool).await.map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn request_device_join_retry(
+    State(state): State<MessagingState>,
+    Path(conversation_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    require_origin(&state, &headers)?;
+    let (user_id, _, device_id) = current_account(&state, &headers).await?;
+    let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Appareil non enregistré."))?;
+    require_device(&state, user_id, device_id, &headers).await?;
+    require_member(&state, user_id, conversation_id).await?;
+    sqlx::query(
+        "UPDATE conversation_devices
+         SET welcome_acked_at=NULL,invitation_sent_at=NULL
+         WHERE conversation_id=$1 AND device_id=$2 AND user_id=$3
+           AND (welcome_acked_at IS NOT NULL OR invitation_sent_at IS NULL
+                OR invitation_sent_at<=NOW()-INTERVAL '2 minutes')"
+    )
+    .bind(conversation_id).bind(device_id).bind(user_id)
+    .execute(&state.pool).await.map_err(|_| ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -962,7 +985,7 @@ async fn claim_device_joins(
         return Err(ApiError::new(StatusCode::CONFLICT, "Un autre appareil prépare déjà les invitations de cette conversation."));
     }
     let rows = sqlx::query(
-        "SELECT d.id AS device_id,d.user_id,u.username,d.label,b.bundle FROM conversation_members cm JOIN users u ON u.id=cm.user_id AND u.disabled_at IS NULL JOIN devices d ON d.user_id=cm.user_id AND d.revoked_at IS NULL JOIN device_key_bundles b ON b.device_id=d.id AND b.expires_at>NOW() LEFT JOIN conversation_devices cd ON cd.conversation_id=cm.conversation_id AND cd.device_id=d.id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL AND d.id<>$2 AND cd.device_id IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks ub WHERE (ub.blocker_user_id=$3 AND ub.blocked_user_id=cm.user_id) OR (ub.blocked_user_id=$3 AND ub.blocker_user_id=cm.user_id)) ORDER BY cm.joined_at,d.created_at LIMIT 100"
+        "SELECT d.id AS device_id,d.user_id,u.username,d.label,b.bundle FROM conversation_members cm JOIN users u ON u.id=cm.user_id AND u.disabled_at IS NULL JOIN devices d ON d.user_id=cm.user_id AND d.revoked_at IS NULL JOIN device_key_bundles b ON b.device_id=d.id AND b.expires_at>NOW() LEFT JOIN conversation_devices cd ON cd.conversation_id=cm.conversation_id AND cd.device_id=d.id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL AND d.id<>$2 AND (cd.device_id IS NULL OR (cd.welcome_acked_at IS NULL AND (cd.invitation_sent_at IS NULL OR cd.invitation_sent_at<=NOW()-INTERVAL '2 minutes'))) AND NOT EXISTS(SELECT 1 FROM user_blocks ub WHERE (ub.blocker_user_id=$3 AND ub.blocked_user_id=cm.user_id) OR (ub.blocked_user_id=$3 AND ub.blocker_user_id=cm.user_id)) ORDER BY cm.joined_at,d.created_at LIMIT 100"
     ).bind(conversation_id).bind(device_id).bind(user_id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
     let devices = rows.into_iter().map(|row| Ok(PendingDeviceJoin {
         device_id: row.try_get("device_id").map_err(|_| ApiError::internal())?,
@@ -1063,12 +1086,12 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
         sqlx::query("INSERT INTO message_attachments(message_id,attachment_id) VALUES($1,$2)")
             .bind(input.id).bind(attachment_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     }
-    sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id,welcome_acked_at) VALUES($1,$2,$3,NOW()) ON CONFLICT(conversation_id,device_id) DO UPDATE SET welcome_acked_at=COALESCE(conversation_devices.welcome_acked_at,NOW())")
         .bind(conversation_id).bind(input.device_id).bind(user_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     if let Some(target_device_id) = input.recipient_device_id {
         let target_user_id: Uuid = sqlx::query_scalar("SELECT user_id FROM devices WHERE id=$1")
             .bind(target_device_id).fetch_one(&mut *tx).await.map_err(|_|ApiError::internal())?;
-        sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+        sqlx::query("INSERT INTO conversation_devices(conversation_id,device_id,user_id,welcome_acked_at,invitation_sent_at) VALUES($1,$2,$3,NULL,NOW()) ON CONFLICT(conversation_id,device_id) DO UPDATE SET welcome_acked_at=NULL,invitation_sent_at=NOW()")
             .bind(conversation_id).bind(target_device_id).bind(target_user_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     }
     sqlx::query("UPDATE conversations SET updated_at=NOW() WHERE id=$1").bind(conversation_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
