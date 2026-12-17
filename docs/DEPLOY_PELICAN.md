@@ -64,7 +64,7 @@ Bundling multiple processes in one container is a deliberate convenience for thi
 
 ## Authentication environment
 
-- PUBLIC_ORIGIN — exact public origin used for same-origin checks (default https://lauwk.voxy-bot.xyz). Set this to the actual HTTPS origin if the domain changes.
+- PUBLIC_ORIGIN — exact public origin used for same-origin checks (default https://lauwk.fr). Set this to the actual HTTPS origin if the domain changes.
 - COOKIE_SECURE — defaults to true; keep enabled behind HTTPS. Only disable for local HTTP development.
 - Session cookies are HttpOnly, SameSite=Lax and have a 30-day absolute expiry. Do not terminate TLS on an untrusted network or expose the service over plain HTTP.
 - The first account milestone does not yet include email verification, password recovery or MFA. Do not treat account registration as a production-ready public launch until these flows and operational controls are completed.
