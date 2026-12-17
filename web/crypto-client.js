@@ -135,7 +135,11 @@ export async function initializeCrypto(accountId, request) {
     }
     const identity = localState.identity;
     const signaturePublicKey = localState.signaturePublicKey;
-    return createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase, processedMessages: localState.processedMessages });
+    const client = createCryptoFacade({ state, accountId, deviceId, identity, signaturePublicKey, request, passphrase, processedMessages: localState.processedMessages });
+    // Refresh the public MLS KeyPackage on every restored-device startup.
+    // Older installs may have a missing or expired server-side validity window.
+    await client.refreshKeyPackage();
+    return client;
   }
 
   const identity = new TextEncoder().encode(accountId + ":" + deviceId);
