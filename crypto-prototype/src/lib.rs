@@ -86,8 +86,6 @@ mod tests {
         alice_group
             .merge_pending_commit(&alice_provider)
             .expect("merge Alice's add-member commit");
-        let ratchet_tree = alice_group.export_ratchet_tree().into();
-
         let welcome = match MlsMessageIn::tls_deserialize_exact(
             welcome.to_bytes().expect("serialize Welcome"),
         )
@@ -108,7 +106,7 @@ mod tests {
         )
         .expect("process Bob's Welcome");
         let staged = processed_welcome
-            .into_staged_welcome(&bob_provider, Some(ratchet_tree))
+            .into_staged_welcome(&bob_provider, None)
             .expect("stage Bob's group join");
         let mut bob_group = staged
             .into_group(&bob_provider)
