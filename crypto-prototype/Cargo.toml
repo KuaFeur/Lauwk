@@ -6,6 +6,9 @@ license = "MIT"
 publish = false
 description = "Isolated OpenMLS post-quantum protocol feasibility tests for Lauwk"
 
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
