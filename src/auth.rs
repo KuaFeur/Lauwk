@@ -855,13 +855,19 @@ async fn setup_totp(State(state): State<AuthState>, headers: HeaderMap, Json(inp
     let encoded = base32_encode(&secret);
     let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1").bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     let uri = format!("otpauth://totp/Lauwk:{username}?secret={encoded}&issuer=Lauwk&algorithm=SHA1&digits=6&period=30");
-    let qr_svg = QrCode::new(uri.as_bytes())
+    let rendered_qr = QrCode::new(uri.as_bytes())
         .map_err(|_| ApiError::internal())?
         .render::<svg::Color>()
         .min_dimensions(256, 256)
         .dark_color(svg::Color("#14231a"))
         .light_color(svg::Color("#ffffff"))
         .build();
+    // qrcode-rust prepends an XML declaration; omit it so the SVG can be
+    // embedded directly in an <img> data URL and starts with the SVG element.
+    let qr_svg = rendered_qr
+        .strip_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
+        .unwrap_or(&rendered_qr)
+        .to_owned();
     Ok(Json(TotpSetupResponse { secret: encoded, otpauth_uri: uri, qr_svg }))
 }
 
