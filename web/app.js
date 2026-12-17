@@ -464,13 +464,16 @@
 
   async function bootstrapConversationGroup(conversation) {
     const client = cryptoClient;
-    await client.createGroup(conversation.id);
-    await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
-      method: "POST", body: JSON.stringify({}),
-    });
-    joinedDeviceConversations.add(conversation.id);
-    const invited = await invitePendingDevices(conversation);
-    if (!invited) throw new Error("Aucun autre appareil actif ne possède encore de clé d’invitation. L’appareil du correspondant doit ouvrir Lauwk.");
+    if (!client.hasGroup(conversation.id)) {
+      await client.createGroup(conversation.id);
+    }
+    if (!joinedDeviceConversations.has(conversation.id)) {
+      await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
+        method: "POST", body: JSON.stringify({}),
+      });
+      joinedDeviceConversations.add(conversation.id);
+    }
+    return invitePendingDevices(conversation);
   }
 
   async function processConversationEvents(conversation, events) {
@@ -771,9 +774,19 @@
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
         if (ownMembership?.role === "owner") {
           $("#crypto-status").hidden = false;
-          $("#crypto-status").textContent = "Création du groupe chiffré et invitation des appareils…";
-          await bootstrapConversationGroup(conversation);
-          shouldReload = true;
+          if (!hasGroup) {
+            $("#crypto-status").textContent = "Création du groupe chiffré…";
+            await cryptoClient.createGroup(conversation.id);
+            hasGroup = true;
+          }
+          if (!joinedDeviceConversations.has(conversation.id)) {
+            await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
+              method: "POST", body: JSON.stringify({}),
+            });
+            joinedDeviceConversations.add(conversation.id);
+          }
+          $("#crypto-status").textContent = "Groupe chiffré prêt. En attente des appareils invités…";
+          if (await invitePendingDevices(conversation)) shouldReload = true;
         }
       } else if (hasGroup) {
         if (!joinedDeviceConversations.has(conversation.id)) {
