@@ -349,13 +349,20 @@
         if (refreshed) selectedConversation = refreshed;
       }
       renderConversationList();
-      // Deliver accepted group-member Welcomes while the inviter is online,
-      // without requiring them to reopen each group manually.
+      // Retry pending MLS device invitations for direct conversations and groups.
+      // Direct chats must also retry when the other participant registers their device later.
       for (const conversation of conversations) {
-        if (conversation.kind !== "group" || !cryptoClient.hasGroup(conversation.id)) continue;
+        if (!cryptoClient.hasGroup(conversation.id)) continue;
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser?.id);
         if (ownMembership?.role !== "owner") continue;
-        try { await invitePendingDevices(conversation); } catch {}
+        try {
+          await invitePendingDevices(conversation);
+        } catch (error) {
+          if (selectedConversation?.id === conversation.id) {
+            $("#crypto-status").hidden = false;
+            $("#crypto-status").textContent = "Invitation chiffrée impossible : " + error.message;
+          }
+        }
       }
     } catch {
       // A transient poll failure must not clear the locally rendered inbox.
@@ -535,8 +542,10 @@
               $("#crypto-status").hidden = false;
               $("#crypto-status").textContent = "Conversation prête, mais le renouvellement de la clé d’invitation a échoué : " + refreshError.message;
             }
-          } catch {
-            await cryptoClient.markProcessed(conversation.id, key);
+          } catch (error) {
+            $("#crypto-status").hidden = false;
+            $("#crypto-status").textContent = "Réception de l’invitation chiffrée impossible : " + error.message;
+            // Keep the Welcome unprocessed so a transient failure can be retried.
           }
         } else {
           await cryptoClient.markProcessed(conversation.id, key);
@@ -775,7 +784,7 @@
         if (ownMembership?.role === "owner") {
           $("#crypto-status").hidden = false;
           if (!hasGroup) {
-            $("#crypto-status").textContent = "Création du groupe chiffré…";
+            $("#crypto-status").textContent = "Préparation de la conversation chiffrée…";
             await cryptoClient.createGroup(conversation.id);
             hasGroup = true;
           }
@@ -785,7 +794,7 @@
             });
             joinedDeviceConversations.add(conversation.id);
           }
-          $("#crypto-status").textContent = "Groupe chiffré prêt. En attente des appareils invités…";
+          $("#crypto-status").textContent = "Conversation chiffrée prête. En attente de l’autre appareil…";
           if (await invitePendingDevices(conversation)) shouldReload = true;
         }
       } else if (hasGroup) {
