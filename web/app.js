@@ -36,6 +36,24 @@
   const joinedDeviceConversations = new Set();
   const conversationCryptoErrors = new Map();
   const deviceSyncAt = new Map();
+  const KEY_PACKAGE_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  let keyPackageRefreshAt = 0;
+  let keyPackageRefreshPromise = null;
+
+  async function refreshDeviceKeyPackage(force = false) {
+    if (!cryptoClient) return;
+    if (!force && Date.now() - keyPackageRefreshAt < KEY_PACKAGE_REFRESH_INTERVAL_MS) return;
+    if (keyPackageRefreshPromise) return keyPackageRefreshPromise;
+    keyPackageRefreshPromise = (async () => {
+      await cryptoClient.refreshKeyPackage();
+      keyPackageRefreshAt = Date.now();
+    })();
+    try {
+      await keyPackageRefreshPromise;
+    } finally {
+      keyPackageRefreshPromise = null;
+    }
+  }
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -142,6 +160,8 @@
       const { initializeCrypto } = await import("./crypto-client.js");
       cryptoClient = await initializeCrypto(user.id, request);
       if (cryptoClient) {
+        // initializeCrypto registers a new KeyPackage or refreshes the restored device.
+        keyPackageRefreshAt = Date.now();
         $("#crypto-status").hidden = true;
         $("#create-crypto-hint").hidden = true;
         await loadConversations();
@@ -342,6 +362,7 @@
     if (refreshingConversations || !cryptoClient) return;
     refreshingConversations = true;
     try {
+      await refreshDeviceKeyPackage(false);
       const previousNames = new Map(conversations.map(item => [item.id, item.name]));
       const latest = await request("/api/conversations");
       conversations = latest.map(item => ({ ...item, name: item.name || previousNames.get(item.id) }));
@@ -398,7 +419,7 @@
   async function invitePendingDevices(conversation) {
     const client = cryptoClient;
     const lastSync = deviceSyncAt.get(conversation.id) || 0;
-    if (Date.now() - lastSync < 30_000) return false;
+    if (Date.now() - lastSync < 5_000) return false;
     deviceSyncAt.set(conversation.id, Date.now());
     let claimed = false;
     let invited = false;
@@ -538,7 +559,7 @@
               method: "POST", body: JSON.stringify({}),
             });
             joinedDeviceConversations.add(conversation.id);
-            try { await cryptoClient.refreshKeyPackage(); }
+            try { await refreshDeviceKeyPackage(true); }
             catch (refreshError) {
               $("#crypto-status").hidden = false;
               $("#crypto-status").textContent = "Conversation sécurisée, mais le renouvellement des clés a échoué : " + refreshError.message;
@@ -548,7 +569,7 @@
             try {
               // A rejected Welcome may have consumed the one-time init key. Publish a
               // fresh KeyPackage before asking the inviter to create a replacement Welcome.
-              await cryptoClient.refreshKeyPackage();
+              await refreshDeviceKeyPackage(true);
             } catch (refreshError) {
               detail += " · Renouvellement de la clé impossible : " + refreshError.message;
             }
@@ -794,6 +815,9 @@
       let hasGroup = await processConversationEvents(conversation, events);
       const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
       if (!hasGroup && ownMembership?.role !== "owner") {
+        // KeyPackages expire server-side after seven days. A long-lived session
+        // must publish a fresh one before asking an existing member to invite it.
+        await refreshDeviceKeyPackage(false);
         // The server may have recorded an older Welcome as sent before this
         // device actually processed it. Re-arm delivery when this device is
         // still missing its local MLS state.
