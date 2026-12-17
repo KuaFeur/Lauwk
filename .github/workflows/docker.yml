@@ -113,6 +113,7 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: $login_token" | jq -e --arg username "$username" '.user.username == $username'
           setup_payload="$(jq -cn --arg password "$password" '{password:$password}')"
           curl --fail --silent --show-error --request POST http://127.0.0.1:6410/api/auth/2fa/totp/setup --header 'Origin: https://lauwk.voxy-bot.xyz' --header "Cookie: $login_token" --header 'Content-Type: application/json' --data "$setup_payload" > "$RUNNER_TEMP/totp-setup.json"
+          jq -e '.qr_svg | (startswith("<svg") and contains("</svg>"))' "$RUNNER_TEMP/totp-setup.json"
           totp_secret="$(jq -r '.secret' "$RUNNER_TEMP/totp-setup.json")"
           totp_code="$(python3 - "$totp_secret" <<'PY'
           import base64, hashlib, hmac, struct, sys, time
@@ -191,6 +192,16 @@ jobs:
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
           conversation="$(jq -r '.id' "$RUNNER_TEMP/direct.json")"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/devices/self" --header "Origin: $origin" --header "$auth1")"
+          test "$status" = "204"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/devices/self" --header "Origin: $origin" --header "$auth2")"
+          test "$status" = "204"
+          curl --fail --silent --show-error --request POST "http://127.0.0.1:6410/api/conversations/$conversation/device-joins/claim" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}' | jq -e 'length == 0'
+          curl --fail --silent --show-error --request DELETE "http://127.0.0.1:6410/api/conversations/$conversation/device-joins/claim" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}'
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/device-joins/request" --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data '{}')"
+          test "$status" = "204"
+          curl --fail --silent --show-error --request POST "http://127.0.0.1:6410/api/conversations/$conversation/device-joins/claim" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}' | jq -e --arg device "$device2" 'length == 1 and .[0].device_id == $device'
+          curl --fail --silent --show-error --request DELETE "http://127.0.0.1:6410/api/conversations/$conversation/device-joins/claim" --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data '{}'
           oversized_payload="$(jq -cn --arg conversation "$conversation" --arg device "$device_id" '{conversation_id:$conversation,device_id:$device,size_bytes:502000001,sha256:"0000000000000000000000000000000000000000000000000000000000000000"}')"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/attachments/uploads --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$oversized_payload")"
           test "$status" = "413"
