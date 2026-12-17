@@ -120,3 +120,8 @@ body{min-height:100svh}button,input{font:inherit}button{color:inherit;cursor:poi
 .group-invitation-card p { margin: 0; color: var(--text-secondary); }
 .group-invitation-card .primary-button,
 .group-invitation-card .outline-button { width: 100%; justify-content: center; }
+
+.otp-qr-panel{margin:18px 0 4px;padding:18px;display:flex;flex-direction:column;align-items:center;gap:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
+.otp-qr-image{display:block;width:min(100%,256px);height:auto;padding:10px;border-radius:10px;background:#fff;image-rendering:pixelated}
+.otp-qr-caption{max-width:260px;margin:0;color:var(--muted);font-size:10px;line-height:1.7;text-align:center}
+.otp-secret-input{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.08em}
