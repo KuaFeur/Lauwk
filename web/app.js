@@ -840,7 +840,10 @@
         ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
         hasGroup = await processConversationEvents(conversation, events);
       }
-      const groupReady = hasGroup && messages.length > 0;
+      // An initialized MLS group is ready even before its first message exists.
+      // Requiring messages.length > 0 deadlocked brand-new direct conversations:
+      // the composer stayed disabled, so nobody could send the first application message.
+      const groupReady = hasGroup;
       if (!groupReady) {
         $("#crypto-status").hidden = false;
         const cryptoError = conversationCryptoErrors.get(conversation.id);
