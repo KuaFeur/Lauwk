@@ -151,7 +151,10 @@ jobs:
           test "$status" = "200"
           login_2fa_token="$(awk 'BEGIN { IGNORECASE=1 } /^set-cookie: (__Host-lauwk_session|lauwk_session_dev|lauwk_session)=/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); gsub(/\r/, ""); print; exit }' "$RUNNER_TEMP/login-2fa-verify.headers")"
           test -n "$login_2fa_token"
-          curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: $login_2fa_token" | jq -e --arg username "$username" '.user.username == $username'
+          echo "2FA verification response user: $(jq -r '.user.username // "<missing>"' "$RUNNER_TEMP/login-2fa-verify.json")"
+          me_response="$(curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: $login_2fa_token")"
+          echo "2FA session /me user: $(jq -r '.user.username // "<missing>"' <<<"$me_response"); expected: $username"
+          jq -e --arg username "$username" '.user.username == $username' <<<"$me_response"
       - name: Verify private conversations, message operations and encrypted attachments
         run: |
           set -Eeuo pipefail
