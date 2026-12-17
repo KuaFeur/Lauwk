@@ -361,7 +361,7 @@
         } catch (error) {
           if (selectedConversation?.id === conversation.id) {
             $("#crypto-status").hidden = false;
-            $("#crypto-status").textContent = "Invitation chiffrée impossible : " + error.message;
+            $("#crypto-status").textContent = "Impossible de sécuriser la conversation : " + error.message;
           }
         }
       }
@@ -459,7 +459,7 @@
       }
     }
     if (!hasGroup) {
-      throw new Error("Cette conversation privée attend encore une invitation chiffrée depuis un appareil déjà connecté.");
+      throw new Error("La sécurisation de cette conversation est en cours. Réessayez dans quelques instants.");
     }
     if (!joinedDeviceConversations.has(conversation.id)) {
       await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/devices/self", {
@@ -541,7 +541,7 @@
             try { await cryptoClient.refreshKeyPackage(); }
             catch (refreshError) {
               $("#crypto-status").hidden = false;
-              $("#crypto-status").textContent = "Conversation prête, mais le renouvellement de la clé d’invitation a échoué : " + refreshError.message;
+              $("#crypto-status").textContent = "Conversation sécurisée, mais le renouvellement des clés a échoué : " + refreshError.message;
             }
           } catch (error) {
             let detail = error.message;
@@ -559,7 +559,7 @@
             }
             conversationCryptoErrors.set(conversation.id, detail);
             $("#crypto-status").hidden = false;
-            $("#crypto-status").textContent = "Invitation chiffrée refusée : " + detail;
+            $("#crypto-status").textContent = "Impossible de sécuriser cette conversation : " + detail;
           }
         } else {
           await cryptoClient.markProcessed(conversation.id, key);
@@ -817,7 +817,7 @@
             });
             joinedDeviceConversations.add(conversation.id);
           }
-          $("#crypto-status").textContent = "Conversation chiffrée prête. En attente de l’autre appareil…";
+          $("#crypto-status").textContent = "Sécurisation de la conversation en cours…";
           if (await invitePendingDevices(conversation)) shouldReload = true;
         }
       } else if (hasGroup) {
@@ -845,8 +845,8 @@
         $("#crypto-status").hidden = false;
         const cryptoError = conversationCryptoErrors.get(conversation.id);
         $("#crypto-status").textContent = cryptoError
-          ? "Invitation précédente refusée : " + cryptoError + " · Une nouvelle invitation est demandée."
-          : "En attente d’une invitation chiffrée depuis un appareil déjà membre de cette conversation.";
+          ? "Reprise de la sécurisation de la conversation… " + cryptoError
+          : "Sécurisation de la conversation en cours…";
       } else {
         conversationCryptoErrors.delete(conversation.id);
         $("#crypto-status").hidden = true;
