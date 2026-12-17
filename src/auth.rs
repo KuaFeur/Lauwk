@@ -14,6 +14,7 @@ use chacha20poly1305::{aead::{Aead, KeyInit}, ChaCha20Poly1305, Nonce};
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
 use rand_core::RngCore;
+use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
@@ -81,7 +82,7 @@ struct TotpPasswordRequest { password: String }
 struct TotpVerifyRequest { password: String, code: String }
 
 #[derive(Debug, Serialize)]
-struct TotpSetupResponse { secret: String, otpauth_uri: String }
+struct TotpSetupResponse { secret: String, otpauth_uri: String, qr_svg: String }
 
 #[derive(Debug, Serialize)]
 struct PublicUser {
@@ -854,7 +855,14 @@ async fn setup_totp(State(state): State<AuthState>, headers: HeaderMap, Json(inp
     let encoded = base32_encode(&secret);
     let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1").bind(user_id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
     let uri = format!("otpauth://totp/Lauwk:{username}?secret={encoded}&issuer=Lauwk&algorithm=SHA1&digits=6&period=30");
-    Ok(Json(TotpSetupResponse { secret: encoded, otpauth_uri: uri }))
+    let qr_svg = QrCode::new(uri.as_bytes())
+        .map_err(|_| ApiError::internal())?
+        .render::<svg::Color>()
+        .min_dimensions(256, 256)
+        .dark_color(svg::Color("#14231a"))
+        .light_color(svg::Color("#ffffff"))
+        .build();
+    Ok(Json(TotpSetupResponse { secret: encoded, otpauth_uri: uri, qr_svg }))
 }
 
 async fn enable_totp(State(state): State<AuthState>, headers: HeaderMap, Json(input): Json<TotpVerifyRequest>) -> Result<StatusCode, ApiError> {
