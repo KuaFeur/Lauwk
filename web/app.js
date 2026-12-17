@@ -778,6 +778,15 @@
         ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
       ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
       let hasGroup = await processConversationEvents(conversation, events);
+      const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
+      if (!hasGroup && ownMembership?.role !== "owner") {
+        // The server may have recorded an older Welcome as sent before this
+        // device actually processed it. Re-arm delivery when this device is
+        // still missing its local MLS state.
+        await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/device-joins/request", {
+          method: "POST", body: JSON.stringify({}),
+        });
+      }
       let shouldReload = false;
       if (messages.length === 0) {
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
