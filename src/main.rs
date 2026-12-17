@@ -156,7 +156,7 @@ async fn main() {
         .expect("connect to PostgreSQL");
 
     let public_origin =
-        env::var("PUBLIC_ORIGIN").unwrap_or_else(|_| "https://lauwk.voxy-bot.xyz".to_owned());
+        env::var("PUBLIC_ORIGIN").unwrap_or_else(|_| "https://lauwk.fr".to_owned());
     let secure_cookie = env::var("COOKIE_SECURE")
         .map(|value| !value.eq_ignore_ascii_case("false"))
         .unwrap_or(true);
