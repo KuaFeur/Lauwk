@@ -92,7 +92,7 @@
       "name": "Public application origin",
       "description": "Exact public HTTPS origin used to validate browser requests. Update this if the Lauwk domain changes; do not include a path or trailing slash.",
       "env_variable": "PUBLIC_ORIGIN",
-      "default_value": "https://lauwk.voxy-bot.xyz",
+      "default_value": "https://lauwk.fr",
       "user_viewable": true,
       "user_editable": true,
       "rules": "required|string|max:255",
