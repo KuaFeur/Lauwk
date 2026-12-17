@@ -1870,8 +1870,26 @@
       } else {
         const setup = document.createElement("button");
         setup.type = "button"; setup.className = "primary-button"; setup.textContent = "Générer une clé OTP";
-        const secret = document.createElement("input"); secret.readOnly = true; secret.hidden = true;
-        const uri = document.createElement("textarea"); uri.readOnly = true; uri.hidden = true;
+        const qrPanel = document.createElement("section");
+        qrPanel.className = "otp-qr-panel";
+        qrPanel.hidden = true;
+        const qrImage = document.createElement("img");
+        qrImage.className = "otp-qr-image";
+        qrImage.alt = "QR code pour configurer l’application d’authentification";
+        qrImage.width = 256; qrImage.height = 256; qrImage.decoding = "async";
+        const qrCaption = document.createElement("p");
+        qrCaption.className = "otp-qr-caption";
+        qrCaption.textContent = "Scannez ce code avec votre application d’authentification.";
+        qrPanel.append(qrImage, qrCaption);
+
+        const secretLabel = document.createElement("label");
+        secretLabel.textContent = "Clé secrète (configuration manuelle)";
+        const secret = document.createElement("input");
+        secret.className = "otp-secret-input";
+        secret.readOnly = true; secret.hidden = true;
+        secret.autocapitalize = "characters"; secret.spellcheck = false;
+        secretLabel.append(secret);
+
         const codeLabel = document.createElement("label"); codeLabel.textContent = "Code à six chiffres";
         const code = document.createElement("input"); code.inputMode = "numeric"; code.pattern = "[0-9]{6}"; code.maxLength = 6; code.required = true; code.disabled = true;
         const enable = document.createElement("button"); enable.type = "submit"; enable.className = "primary-button"; enable.textContent = "Activer la double authentification"; enable.disabled = true;
@@ -1879,14 +1897,18 @@
           setup.disabled = true;
           try {
             const result = await request("/api/auth/2fa/totp/setup", { method: "POST", body: JSON.stringify({ password: password.value }) });
+            if (typeof result.qr_svg !== "string" || !result.qr_svg.startsWith("<svg")) {
+              throw new Error("Le QR code de configuration n’a pas pu être généré.");
+            }
+            qrImage.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(result.qr_svg);
             secret.hidden = false; secret.value = result.secret;
-            uri.hidden = false; uri.value = result.otpauth_uri;
+            qrPanel.hidden = false;
             code.disabled = false; enable.disabled = false;
-            status.textContent = "Ajoutez cette clé à votre application d’authentification, puis saisissez le code généré. Conservez la clé en lieu sûr.";
+            status.textContent = "Scannez le QR code, ou saisissez la clé secrète manuellement, puis confirmez avec le code généré.";
             setup.textContent = "Clé générée";
           } catch (error) { status.textContent = error.message; setup.disabled = false; }
         });
-        form.append(setup, secret, uri, codeLabel, code, enable);
+        form.append(setup, qrPanel, secretLabel, codeLabel, code, enable);
         form.addEventListener("submit", async event => {
           event.preventDefault(); enable.disabled = true;
           try {
