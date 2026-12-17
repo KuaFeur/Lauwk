@@ -787,7 +787,7 @@
           remove.type = "button"; remove.title = "Supprimer"; remove.setAttribute("aria-label", "Supprimer");
           remove.innerHTML = '<span class="material-symbols-rounded">delete</span>';
           remove.addEventListener("click", () => deleteMessage(message));
-          actions.append(edit, remove);
+          actions.append(remove);
         }
         item.append(actions);
       }
