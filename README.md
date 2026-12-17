@@ -4,7 +4,7 @@
 
 # Lauwk
 
-**Website:** [https://lauwk.voxy-bot.xyz](https://lauwk.voxy-bot.xyz)
+**Website:** [https://lauwk.fr](https://lauwk.fr)
 
 - **/** — public landing page.
 - **/app** — pseudonym-based account, private discussions, invitation-only groups, calls and profile/security settings.
