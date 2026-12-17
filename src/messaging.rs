@@ -607,7 +607,7 @@ async fn create_device(State(state):State<MessagingState>,headers:HeaderMap,Json
     let mut tx=state.pool.begin().await.map_err(|_|ApiError::internal())?;
     sqlx::query("INSERT INTO devices(id,user_id,label) VALUES($1,$2,$3)")
         .bind(input.id).bind(user_id).bind(label).execute(&mut *tx).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Cet identifiant d'appareil existe déjà.")}else{ApiError::internal()})?;
-    sqlx::query("INSERT INTO device_key_bundles(device_id,protocol_version,bundle) VALUES($1,$2,$3)")
+    sqlx::query("INSERT INTO device_key_bundles(device_id,protocol_version,bundle,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '7 days')")
         .bind(input.id).bind(input.protocol_version).bind(&bundle).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     let bound = sqlx::query("UPDATE sessions SET device_id=$1 WHERE token_hash=$2 AND user_id=$3 AND device_id IS NULL AND expires_at>NOW()")
         .bind(input.id).bind(&token_hash).bind(user_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
