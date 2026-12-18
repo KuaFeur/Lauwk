@@ -23,6 +23,12 @@ use uuid::Uuid;
 
 const MAX_ENVELOPE: usize = 1_048_576;
 const MAX_REACTION_ENVELOPE: usize = 4_096;
+const ENVELOPE_MAGIC: &[u8; 4] = b"LWK1";
+const ENVELOPE_APPLICATION: u8 = 1;
+const ENVELOPE_COMMIT: u8 = 2;
+const ENVELOPE_WELCOME: u8 = 3;
+const ENVELOPE_METADATA: u8 = 4;
+const ENVELOPE_REACTION: u8 = 5;
 const MAX_FILE_BYTES: i64 = 500_000_000;
 const MAX_ATTACHMENT_CIPHERTEXT: i64 = 502_000_000;
 const CHUNK_SIZE: usize = 4 * 1024 * 1024;
@@ -809,6 +815,9 @@ async fn update_conversation_metadata(State(state): State<MessagingState>, Path(
         return Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire peut modifier les métadonnées du groupe."));
     }
     let envelope = decode_envelope(&input.envelope, 4096)?;
+    if envelope_kind(&envelope) != Some(ENVELOPE_METADATA) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Enveloppe de métadonnées invalide."));
+    }
     sqlx::query("UPDATE conversations SET metadata_envelope=$1,updated_at=NOW() WHERE id=$2")
         .bind(envelope).bind(conversation_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     Ok(StatusCode::NO_CONTENT)
@@ -819,6 +828,9 @@ async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, J
     let user_id = current_user(&state, &headers).await?;
     require_device(&state, user_id, input.device_id, &headers).await?;
     let name = input.name_envelope.as_deref().map(|value| decode_envelope(value, 4096)).transpose()?;
+    if name.as_deref().is_some_and(|bytes| envelope_kind(bytes) != Some(ENVELOPE_METADATA)) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Les métadonnées du groupe doivent utiliser une enveloppe metadata."));
+    }
     if input.members.len() > MAX_GROUP_MEMBERS - 1 { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Un groupe ne peut pas dépasser 100 membres.")); }
     let mut usernames = input.members.into_iter().map(|n| n.trim().to_ascii_lowercase()).collect::<Vec<_>>();
     usernames.sort(); usernames.dedup();
@@ -1135,10 +1147,25 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     require_device(&state,user_id,input.device_id,&headers).await?;
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
-    if let Some(target_device_id) = input.recipient_device_id {
-        if envelope.get(..5) != Some(&[0x4c, 0x57, 0x4b, 0x31, 0x03][..]) {
-            return Err(ApiError::new(StatusCode::BAD_REQUEST, "Une invitation d’appareil doit contenir un Welcome MLS."));
+    let kind = envelope_kind(&envelope)
+        .ok_or(ApiError::new(StatusCode::BAD_REQUEST, "Format d’enveloppe Lauwk inconnu."))?;
+    if !matches!(kind, ENVELOPE_APPLICATION | ENVELOPE_COMMIT | ENVELOPE_WELCOME | ENVELOPE_METADATA) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Type d’enveloppe interdit pour un message."));
+    }
+    match (kind, input.recipient_device_id) {
+        (ENVELOPE_WELCOME, None) => return Err(ApiError::new(StatusCode::BAD_REQUEST, "Un Welcome MLS doit viser un appareil précis.")),
+        (kind, Some(_)) if kind != ENVELOPE_WELCOME => return Err(ApiError::new(StatusCode::BAD_REQUEST, "Seul un Welcome MLS peut viser un appareil précis.")),
+        _ => {}
+    }
+    if kind == ENVELOPE_METADATA {
+        let owner: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id WHERE c.id=$1 AND c.kind='group' AND c.created_by=$2 AND cm.user_id=$2 AND cm.role='owner' AND cm.left_at IS NULL)"
+        ).bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+        if !owner {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire du groupe peut envoyer ses métadonnées chiffrées."));
         }
+    }
+    if let Some(target_device_id) = input.recipient_device_id {
         let target_valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices d JOIN device_key_bundles b ON b.device_id=d.id AND b.expires_at>NOW() JOIN conversation_members cm ON cm.user_id=d.user_id AND cm.conversation_id=$1 AND cm.left_at IS NULL WHERE d.id=$2 AND d.revoked_at IS NULL AND d.id<>$3)")
             .bind(conversation_id).bind(target_device_id).bind(input.device_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
         if !target_valid { return Err(ApiError::new(StatusCode::BAD_REQUEST, "Appareil destinataire invalide pour cette conversation.")); }
@@ -1190,11 +1217,14 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant de modifier un message."))?;
     require_device(&state, user_id, device_id, &headers).await?;
     let envelope=decode_envelope(&input.envelope,MAX_ENVELOPE)?;
+    if envelope_kind(&envelope) != Some(ENVELOPE_APPLICATION) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Seuls les messages applicatifs peuvent être modifiés."));
+    }
     if input.protocol_version != 1{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Version de protocole invalide."));}
     let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id<>$2 AND cm.left_at IS NULL JOIN user_blocks b ON (b.blocker_user_id=$2 AND b.blocked_user_id=cm.user_id) OR (b.blocked_user_id=$2 AND b.blocker_user_id=cm.user_id) WHERE m.id=$1)")
         .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Une relation de blocage empêche cette modification.")); }
-    let result=sqlx::query("UPDATE encrypted_messages m SET envelope=$1,protocol_version=$2,sender_device_id=$5,edited_at=NOW() WHERE m.id=$3 AND m.sender_user_id=$4 AND m.deleted_at IS NULL AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$4 AND cm.left_at IS NULL)")
+    let result=sqlx::query("UPDATE encrypted_messages m SET envelope=$1,protocol_version=$2,sender_device_id=$5,edited_at=NOW() WHERE m.id=$3 AND m.sender_user_id=$4 AND m.deleted_at IS NULL AND substring(m.envelope from 1 for 5)=decode('4c574b3101','hex') AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$4 AND cm.left_at IS NULL)")
         .bind(envelope).bind(input.protocol_version).bind(message_id).bind(user_id).bind(device_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou modification non autorisée."));}
     Ok(StatusCode::NO_CONTENT)
@@ -1206,7 +1236,7 @@ async fn delete_message(State(state):State<MessagingState>,Path(message_id):Path
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let conversation_id: Uuid = sqlx::query_scalar(
         "UPDATE encrypted_messages m SET envelope=decode('00','hex'),deleted_at=NOW(),edited_at=NULL \
-         WHERE m.id=$1 AND m.sender_user_id=$2 AND m.deleted_at IS NULL \
+         WHERE m.id=$1 AND m.sender_user_id=$2 AND m.deleted_at IS NULL AND substring(m.envelope from 1 for 5)=decode('4c574b3101','hex') \
          AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND cm.left_at IS NULL) \
          RETURNING m.conversation_id"
     )
@@ -1267,6 +1297,9 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
     let user_id=current_user(&state,&headers).await?;
     require_device(&state,user_id,input.device_id,&headers).await?;
     let envelope=decode_envelope(&input.envelope,MAX_REACTION_ENVELOPE)?;
+    if envelope_kind(&envelope) != Some(ENVELOPE_REACTION) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Enveloppe de réaction invalide."));
+    }
     let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND cm.user_id=$2 AND cm.left_at IS NULL)")
         .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if !valid{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable."));}
@@ -1625,6 +1658,13 @@ async fn download_chunk(State(state):State<MessagingState>,Path((id,index)):Path
     response.headers_mut().insert(header::CACHE_CONTROL,HeaderValue::from_static("private, no-store"));
     response.headers_mut().insert(header::CONTENT_LENGTH,HeaderValue::from_str(&expected_len.to_string()).map_err(|_|ApiError::internal())?);
     Ok(response)
+}
+
+fn envelope_kind(bytes: &[u8]) -> Option<u8> {
+    if bytes.len() < 6 || bytes.get(..ENVELOPE_MAGIC.len()) != Some(ENVELOPE_MAGIC.as_slice()) {
+        return None;
+    }
+    bytes.get(ENVELOPE_MAGIC.len()).copied()
 }
 
 fn decode_envelope(encoded:&str,max:usize)->Result<Vec<u8>,ApiError>{
