@@ -240,7 +240,10 @@ struct NewUploadRequest {
 }
 
 #[derive(Deserialize)]
-struct MessageQuery { before: Option<Uuid> }
+struct MessageQuery {
+    before: Option<Uuid>,
+    sync: Option<bool>,
+}
 
 #[derive(Serialize)]
 struct IceServersResponse { ice_servers: Vec<serde_json::Value>, turn_configured: bool }
@@ -1057,9 +1060,49 @@ async fn list_messages(State(state): State<MessagingState>, Path(conversation_id
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Appareil non enregistré."))?;
     require_device(&state, user_id, device_id, &headers).await?;
     require_member(&state,user_id,conversation_id).await?;
+    let sync_only = query.sync.unwrap_or(false);
     let rows = sqlx::query(
-        "WITH page AS (SELECT pm.id FROM encrypted_messages pm WHERE pm.conversation_id=$1 AND ($2::uuid IS NULL OR (pm.created_at,pm.id)<(SELECT bm.created_at,bm.id FROM encrypted_messages bm WHERE bm.id=$2 AND bm.conversation_id=$1)) ORDER BY pm.created_at DESC,pm.id DESC LIMIT $4), targeted AS (SELECT tm.id FROM encrypted_messages tm WHERE tm.conversation_id=$1 AND tm.recipient_device_id=$3), selected AS (SELECT id FROM page UNION SELECT id FROM targeted) SELECT m.id,m.sender_user_id,m.sender_device_id,m.protocol_version,m.envelope,m.reply_to_message_id,m.recipient_device_id,m.created_at::text AS created_at,m.edited_at::text AS edited_at,m.deleted_at IS NOT NULL AS deleted,COALESCE(array_agg(ma.attachment_id) FILTER (WHERE ma.attachment_id IS NOT NULL),ARRAY[]::uuid[]) AS attachment_ids FROM encrypted_messages m LEFT JOIN message_attachments ma ON ma.message_id=m.id WHERE m.id IN (SELECT id FROM selected) GROUP BY m.id ORDER BY m.created_at DESC,m.id DESC"
-    ).bind(conversation_id).bind(query.before).bind(device_id).bind(MESSAGE_PAGE_SIZE).fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
+        "WITH page AS (
+            SELECT pm.id
+            FROM encrypted_messages pm
+            WHERE pm.conversation_id=$1
+              AND ($2::uuid IS NULL OR (pm.created_at,pm.id)<(
+                    SELECT bm.created_at,bm.id FROM encrypted_messages bm
+                    WHERE bm.id=$2 AND bm.conversation_id=$1
+                  ))
+              AND (
+                    NOT $4::boolean
+                    OR substring(pm.envelope from 1 for 5) IN (
+                        decode('4c574b3102','hex'),
+                        decode('4c574b3104','hex')
+                    )
+                    OR (
+                        substring(pm.envelope from 1 for 5)=decode('4c574b3103','hex')
+                        AND pm.recipient_device_id=$3
+                    )
+                  )
+              AND pm.deleted_at IS NULL
+            ORDER BY pm.created_at DESC,pm.id DESC
+            LIMIT $5
+        ),
+        targeted AS (
+            SELECT tm.id FROM encrypted_messages tm
+            WHERE tm.conversation_id=$1
+              AND tm.recipient_device_id=$3
+              AND NOT $4::boolean
+        ),
+        selected AS (SELECT id FROM page UNION SELECT id FROM targeted)
+        SELECT m.id,m.sender_user_id,m.sender_device_id,m.protocol_version,m.envelope,
+               m.reply_to_message_id,m.recipient_device_id,m.created_at::text AS created_at,
+               m.edited_at::text AS edited_at,m.deleted_at IS NOT NULL AS deleted,
+               COALESCE(array_agg(ma.attachment_id) FILTER (WHERE ma.attachment_id IS NOT NULL),ARRAY[]::uuid[]) AS attachment_ids
+        FROM encrypted_messages m
+        LEFT JOIN message_attachments ma ON ma.message_id=m.id
+        WHERE m.id IN (SELECT id FROM selected)
+        GROUP BY m.id
+        ORDER BY m.created_at DESC,m.id DESC"
+    ).bind(conversation_id).bind(query.before).bind(device_id).bind(sync_only).bind(MESSAGE_PAGE_SIZE)
+     .fetch_all(&state.pool).await.map_err(|_|ApiError::internal())?;
     let mut messages=Vec::with_capacity(rows.len());
     for row in rows {
         let deleted:bool=row.try_get("deleted").map_err(|_|ApiError::internal())?;
