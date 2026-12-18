@@ -846,6 +846,7 @@ async fn create_direct(State(state): State<MessagingState>, headers: HeaderMap, 
         return conversation_response(&state, existing, StatusCode::OK).await;
     }
     tx.commit().await.map_err(|_| ApiError::internal())?;
+    publish_conversation_event(&state, id, "conversation").await;
     conversation_response(&state, id, StatusCode::CREATED).await
 }
 
@@ -867,6 +868,7 @@ async fn update_conversation_metadata(State(state): State<MessagingState>, Path(
     }
     sqlx::query("UPDATE conversations SET metadata_envelope=$1,updated_at=NOW() WHERE id=$2")
         .bind(envelope).bind(conversation_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
+    publish_conversation_event(&state, conversation_id, "conversation").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -901,6 +903,7 @@ async fn create_group(State(state): State<MessagingState>, headers: HeaderMap, J
     sqlx::query("INSERT INTO conversation_members(conversation_id,user_id,role) VALUES($1,$2,'owner')")
         .bind(id).bind(user_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
+    publish_conversation_event(&state, id, "conversation").await;
     conversation_response(&state, id, StatusCode::CREATED).await
 }
 
@@ -992,6 +995,7 @@ async fn accept_group_invitation(
     sqlx::query("UPDATE group_invitations SET status='accepted',responded_at=NOW() WHERE id=$1")
         .bind(invitation_id).execute(&mut *tx).await.map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
+    publish_conversation_event(&state, conversation_id, "conversation").await;
     Ok(Json(GroupInvitationAccepted { conversation_id }))
 }
 
