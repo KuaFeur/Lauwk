@@ -20,7 +20,8 @@ use std::{
     time::Duration,
 };
 use tokio::{fs, io::{AsyncReadExt, AsyncWriteExt}, sync::broadcast};
-use tokio_stream::{wrappers::BroadcastStream, StreamExt};
+use tokio_stream::wrappers::BroadcastStream;
+use futures_util::StreamExt;
 use tower_http::set_header::SetResponseHeaderLayer;
 use uuid::Uuid;
 
