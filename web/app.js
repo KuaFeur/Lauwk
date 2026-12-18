@@ -567,7 +567,7 @@
     ]);
     let hasGroup = await cryptoClient.hasGroup(conversation.id);
     const messagesForCrypto = mergeConversationMessages(messages, syncMessages);
-    if (!hasGroup && messagesForCrypto.length) {
+    if (messagesForCrypto.length) {
       await processConversationEvents(
         conversation,
         messagesForCrypto.map(message => ({ ...message, eventType: "message" }))
