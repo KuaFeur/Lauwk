@@ -720,6 +720,14 @@
     const list = $("#message-list");
     list.replaceChildren();
     for (const message of messages) {
+      if (!message.deleted) {
+        try {
+          const envelope = cryptoClient.unwrapEnvelope(message.envelope);
+          if (envelope.kind !== "application") continue;
+        } catch (error) {
+          console.warn("Enveloppe de message illisible :", message.id, error);
+        }
+      }
       const item = document.createElement("article");
       item.className = "message-bubble" + (message.sender_user_id === currentUser.id ? " own" : "");
       if (message.deleted) {
@@ -809,11 +817,11 @@
             download.disabled = true;
             try { await downloadEncryptedAttachment(message, attachmentMetadata); }
             catch (error) {
-              if (selectedConversation?.id === metadata.conversation_id) {
+              if (selectedConversation?.id === attachmentMetadata.conversation_id) {
                 $("#crypto-status").hidden = false;
                 $("#crypto-status").textContent = "Téléchargement impossible : " + readableError(error);
               } else {
-                console.error("Échec du téléchargement dans la conversation " + metadata.conversation_id, error);
+                console.error("Échec du téléchargement dans la conversation " + attachmentMetadata.conversation_id, error);
               }
             } finally { download.disabled = false; }
           });
@@ -1327,7 +1335,7 @@
       }, key, ciphertext);
       chunks.push(plaintext);
       total += plaintext.byteLength;
-      if (selectedConversation?.id === metadata.conversation_id) {
+      if (selectedConversation?.id === attachmentMetadata.conversation_id) {
         $("#crypto-status").hidden = false;
         $("#crypto-status").textContent = "Déchiffrement du fichier : " + Math.round((index + 1) / metadata.chunk_count * 100) + "%";
       }
@@ -1342,7 +1350,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    if (selectedConversation?.id === metadata.conversation_id) $("#crypto-status").hidden = true;
+    if (selectedConversation?.id === attachmentMetadata.conversation_id) $("#crypto-status").hidden = true;
   }
 
   async function sendChatMessage() {
