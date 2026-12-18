@@ -1717,6 +1717,18 @@ mod tests {
     }
 
     #[test]
+    fn envelope_kind_accepts_only_valid_lauwk_prefixes() {
+        assert_eq!(envelope_kind(b"LWK1\\x01payload"), Some(ENVELOPE_APPLICATION));
+        assert_eq!(envelope_kind(b"LWK1\\x02payload"), Some(ENVELOPE_COMMIT));
+        assert_eq!(envelope_kind(b"LWK1\\x03payload"), Some(ENVELOPE_WELCOME));
+        assert_eq!(envelope_kind(b"LWK1\\x04payload"), Some(ENVELOPE_METADATA));
+        assert_eq!(envelope_kind(b"LWK1\\x05payload"), Some(ENVELOPE_REACTION));
+        assert_eq!(envelope_kind(b"wrong\\x01payload"), None);
+        assert_eq!(envelope_kind(b"LWK1\\x01"), None);
+    }
+
+
+    #[test]
     fn attachment_chunking_covers_the_500_mb_limit() {
         let chunks = (MAX_ATTACHMENT_CIPHERTEXT as usize).div_ceil(CHUNK_SIZE);
         assert_eq!(chunks, 120);
