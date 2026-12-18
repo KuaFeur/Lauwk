@@ -157,70 +157,95 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
     await saveEncryptedSnapshot(accountId, deviceId, snapshot, signaturePublicKey, identity, processed);
   }
 
+  // OpenMLS state and its IndexedDB snapshot form one mutable state machine.
+  // Serialize all access so message polling cannot race an invitation or key rotation.
+  let stateOperations = Promise.resolve();
+  function runStateOperation(operation) {
+    const result = stateOperations.then(operation, operation);
+    stateOperations = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
   return {
     deviceId,
     isProcessed(conversationId, messageKey) {
       return (processed[conversationId] || []).includes(messageKey);
     },
     async markProcessed(conversationId, messageKey) {
-      const entries = processed[conversationId] || (processed[conversationId] = []);
-      if (!entries.includes(messageKey)) entries.push(messageKey);
-      if (entries.length > 5000) entries.splice(0, entries.length - 5000);
-      await persist();
+      return runStateOperation(async () => {
+        const entries = processed[conversationId] || (processed[conversationId] = []);
+        if (!entries.includes(messageKey)) entries.push(messageKey);
+        if (entries.length > 5000) entries.splice(0, entries.length - 5000);
+        await persist();
+      });
     },
     hasGroup(conversationId) {
-      return state.has_group(uuidBytes(conversationId));
+      return runStateOperation(() => state.has_group(uuidBytes(conversationId)));
     },
     async createGroup(conversationId) {
-      const result = state.create_group(uuidBytes(conversationId));
-      await persist();
-      return result;
+      return runStateOperation(async () => {
+        const result = state.create_group(uuidBytes(conversationId));
+        await persist();
+        return result;
+      });
     },
     async addMember(conversationId, keyPackage, expectedIdentity) {
-      const result = state.add_member(uuidBytes(conversationId), keyPackage, new Uint8Array(expectedIdentity));
-      await persist();
-      return {
-        commit: new Uint8Array(result.commit),
-        welcome: new Uint8Array(result.welcome),
-      };
+      return runStateOperation(async () => {
+        const result = state.add_member(uuidBytes(conversationId), keyPackage, new Uint8Array(expectedIdentity));
+        await persist();
+        return {
+          commit: new Uint8Array(result.commit),
+          welcome: new Uint8Array(result.welcome),
+        };
+      });
     },
     async removeMember(conversationId, expectedIdentity) {
-      const commit = state.remove_member(
-        uuidBytes(conversationId),
-        new TextEncoder().encode(expectedIdentity),
-      );
-      await persist();
-      return new Uint8Array(commit);
+      return runStateOperation(async () => {
+        const commit = state.remove_member(
+          uuidBytes(conversationId),
+          new TextEncoder().encode(expectedIdentity),
+        );
+        await persist();
+        return new Uint8Array(commit);
+      });
     },
     async mergePendingCommit(conversationId) {
-      state.merge_pending_commit(uuidBytes(conversationId));
-      await persist();
+      return runStateOperation(async () => {
+        state.merge_pending_commit(uuidBytes(conversationId));
+        await persist();
+      });
     },
     async processWelcome(welcome, conversationId, messageKey) {
-      const groupId = new Uint8Array(state.process_welcome(new Uint8Array(welcome)));
-      if (conversationId && messageKey) {
-        const entries = processed[conversationId] || (processed[conversationId] = []);
-        if (!entries.includes(messageKey)) entries.push(messageKey);
-      }
-      await persist();
-      return groupId;
+      return runStateOperation(async () => {
+        const groupId = new Uint8Array(state.process_welcome(new Uint8Array(welcome)));
+        if (conversationId && messageKey) {
+          const entries = processed[conversationId] || (processed[conversationId] = []);
+          if (!entries.includes(messageKey)) entries.push(messageKey);
+        }
+        await persist();
+        return groupId;
+      });
     },
     async encryptMessage(conversationId, plaintext, messageId) {
-      const encrypted = state.encrypt_message(uuidBytes(conversationId), new Uint8Array(plaintext));
-      await (await vaultPromise).save(messageId, new TextDecoder().decode(plaintext));
-      await persist();
-      return new Uint8Array(encrypted);
+      return runStateOperation(async () => {
+        const encrypted = state.encrypt_message(uuidBytes(conversationId), new Uint8Array(plaintext));
+        await (await vaultPromise).save(messageId, new TextDecoder().decode(plaintext));
+        await persist();
+        return new Uint8Array(encrypted);
+      });
     },
     async processMessage(conversationId, envelope, messageId, messageKey) {
-      const plaintext = await state.process_message(uuidBytes(conversationId), new Uint8Array(envelope));
-      const bytes = new Uint8Array(plaintext);
-      if (bytes.length && messageId) await (await vaultPromise).save(messageId, new TextDecoder().decode(bytes));
-      if (messageKey) {
-        const entries = processed[conversationId] || (processed[conversationId] = []);
-        if (!entries.includes(messageKey)) entries.push(messageKey);
-      }
-      await persist();
-      return bytes;
+      return runStateOperation(async () => {
+        const plaintext = await state.process_message(uuidBytes(conversationId), new Uint8Array(envelope));
+        const bytes = new Uint8Array(plaintext);
+        if (bytes.length && messageId) await (await vaultPromise).save(messageId, new TextDecoder().decode(bytes));
+        if (messageKey) {
+          const entries = processed[conversationId] || (processed[conversationId] = []);
+          if (!entries.includes(messageKey)) entries.push(messageKey);
+        }
+        await persist();
+        return bytes;
+      });
     },
     async saveLocalMessage(messageId, plaintext) {
       await (await vaultPromise).save(messageId, plaintext);
@@ -229,14 +254,16 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
       return (await vaultPromise).load(messageId);
     },
     async refreshKeyPackage() {
-      const keyPackage = state.create_key_package(new Uint8Array(identity));
-      await persist();
-      await request("/api/devices/" + encodeURIComponent(deviceId) + "/key-package", {
-        method: "PUT",
-        body: JSON.stringify({
-          protocol_version: 1,
-          bundle: base64UrlEncode(keyPackage),
-        }),
+      return runStateOperation(async () => {
+        const keyPackage = state.create_key_package(new Uint8Array(identity));
+        await persist();
+        await request("/api/devices/" + encodeURIComponent(deviceId) + "/key-package", {
+          method: "PUT",
+          body: JSON.stringify({
+            protocol_version: 1,
+            bundle: base64UrlEncode(keyPackage),
+          }),
+        });
       });
     },
     encodeEnvelope: base64UrlEncode,
