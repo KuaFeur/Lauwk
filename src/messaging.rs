@@ -1718,13 +1718,13 @@ mod tests {
 
     #[test]
     fn envelope_kind_accepts_only_valid_lauwk_prefixes() {
-        assert_eq!(envelope_kind(b"LWK1\\x01payload"), Some(ENVELOPE_APPLICATION));
-        assert_eq!(envelope_kind(b"LWK1\\x02payload"), Some(ENVELOPE_COMMIT));
-        assert_eq!(envelope_kind(b"LWK1\\x03payload"), Some(ENVELOPE_WELCOME));
-        assert_eq!(envelope_kind(b"LWK1\\x04payload"), Some(ENVELOPE_METADATA));
-        assert_eq!(envelope_kind(b"LWK1\\x05payload"), Some(ENVELOPE_REACTION));
-        assert_eq!(envelope_kind(b"wrong\\x01payload"), None);
-        assert_eq!(envelope_kind(b"LWK1\\x01"), None);
+        assert_eq!(envelope_kind(b"LWK1\x01payload"), Some(ENVELOPE_APPLICATION));
+        assert_eq!(envelope_kind(b"LWK1\x02payload"), Some(ENVELOPE_COMMIT));
+        assert_eq!(envelope_kind(b"LWK1\x03payload"), Some(ENVELOPE_WELCOME));
+        assert_eq!(envelope_kind(b"LWK1\x04payload"), Some(ENVELOPE_METADATA));
+        assert_eq!(envelope_kind(b"LWK1\x05payload"), Some(ENVELOPE_REACTION));
+        assert_eq!(envelope_kind(b"wrong\x01payload"), None);
+        assert_eq!(envelope_kind(b"LWK1\x01"), None);
     }
 
 
