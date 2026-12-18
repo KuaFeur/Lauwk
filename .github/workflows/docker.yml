@@ -32,6 +32,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Check browser JavaScript syntax
+        run: |
+          node --check web/app.js
+          node --input-type=module --check < web/crypto-client.js
+          node --input-type=module --check < web/crypto-storage.js
+          node --input-type=module --check < web/motion.js
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
         with:
