@@ -19,6 +19,7 @@
   let activeFilter = "all";
   let conversations = [];
   let selectedConversation = null;
+  const conversationDrafts = new Map();
   let activeCall = null;
   let pendingIncomingCall = null;
   let callConnection = null;
@@ -744,8 +745,12 @@
             download.disabled = true;
             try { await downloadEncryptedAttachment(message, attachmentMetadata); }
             catch (error) {
-              $("#crypto-status").hidden = false;
-              $("#crypto-status").textContent = "Téléchargement impossible : " + readableError(error);
+              if (selectedConversation?.id === metadata.conversation_id) {
+                $("#crypto-status").hidden = false;
+                $("#crypto-status").textContent = "Téléchargement impossible : " + readableError(error);
+              } else {
+                console.error("Échec du téléchargement dans la conversation " + metadata.conversation_id, error);
+              }
             } finally { download.disabled = false; }
           });
           card.append(fileIcon, details, download);
@@ -1229,8 +1234,10 @@
       }, key, ciphertext);
       chunks.push(plaintext);
       total += plaintext.byteLength;
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Déchiffrement du fichier : " + Math.round((index + 1) / metadata.chunk_count * 100) + "%";
+      if (selectedConversation?.id === metadata.conversation_id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Déchiffrement du fichier : " + Math.round((index + 1) / metadata.chunk_count * 100) + "%";
+      }
     }
     if (total !== metadata.plaintext_size) throw new Error("La taille du fichier déchiffré est incorrecte.");
     const blob = new Blob(chunks, { type: metadata.mime_type || "application/octet-stream" });
@@ -1242,7 +1249,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    $("#crypto-status").hidden = true;
+    if (selectedConversation?.id === metadata.conversation_id) $("#crypto-status").hidden = true;
   }
 
   async function sendChatMessage() {
@@ -1280,6 +1287,7 @@
         }),
       });
       await client.markProcessed(conversation.id, messageVersionKey(result));
+      if (conversationDrafts.get(conversation.id)?.trim() === text) conversationDrafts.delete(conversation.id);
       if (selectedConversation?.id === conversation.id) {
         if (input.value.trim() === text) input.value = "";
         if (replyTarget?.id === replyToMessageId) {
@@ -1374,7 +1382,11 @@
   }
 
   function openConversation(conversation) {
+    if (selectedConversation && selectedConversation.id !== conversation.id) {
+      conversationDrafts.set(selectedConversation.id, $("#message-input").value);
+    }
     selectedConversation = conversation;
+    $("#message-input").value = conversationDrafts.get(conversation.id) || "";
     replyTarget = null;
     $("#reply-preview").hidden = true;
     $("#crypto-status").hidden = true;
@@ -1931,6 +1943,10 @@
     if (event.key === "Enter") { event.preventDefault(); addMember(); }
   });
   $("#create-form").addEventListener("submit", event => { event.preventDefault(); createConversationFromSelection(); });
+  $("#message-input").addEventListener("input", () => {
+    if (selectedConversation) conversationDrafts.set(selectedConversation.id, $("#message-input").value);
+  });
+
   $("#composer").addEventListener("submit", event => { event.preventDefault(); sendChatMessage(); });
   $("#cancel-reply").addEventListener("click", () => { replyTarget = null; $("#reply-preview").hidden = true; });
   $("#conversation-search").addEventListener("input", renderConversationList);
