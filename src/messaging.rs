@@ -3,7 +3,7 @@ use axum::{
     body::Bytes,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{sse::{Event, KeepAlive, Sse}, IntoResponse, Response},
     routing::{get, post, put, patch, delete},
 };
 use base64::{Engine as _, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
@@ -14,10 +14,13 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::{
     collections::{HashMap, HashSet},
+    convert::Infallible,
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
-use tokio::{fs, io::{AsyncReadExt, AsyncWriteExt}};
+use tokio::{fs, io::{AsyncReadExt, AsyncWriteExt}, sync::broadcast};
+use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tower_http::set_header::SetResponseHeaderLayer;
 use uuid::Uuid;
 
@@ -40,6 +43,7 @@ pub struct MessagingState {
     pool: PgPool,
     public_origin: Arc<str>,
     storage_dir: Arc<PathBuf>,
+    events: broadcast::Sender<UserEvent>,
 }
 
 impl MessagingState {
@@ -48,6 +52,7 @@ impl MessagingState {
             pool,
             public_origin: Arc::from(public_origin.trim_end_matches('/').to_owned()),
             storage_dir: Arc::new(storage_dir),
+            events: broadcast::channel(2048).0,
         }
     }
 
@@ -144,6 +149,46 @@ impl MessagingState {
     fn chunk_path(&self, id: Uuid, index: i32) -> PathBuf {
         self.attachment_dir(id).join(format!("chunk-{index:03}"))
     }
+}
+
+
+#[derive(Clone, Debug)]
+struct UserEvent {
+    user_id: Uuid,
+    event: String,
+    conversation_id: Option<Uuid>,
+}
+
+async fn publish_conversation_event(state: &MessagingState, conversation_id: Uuid, event: &'static str) {
+    let recipients = sqlx::query_scalar::<_, Uuid>(
+        "SELECT user_id FROM conversation_members WHERE conversation_id=$1 AND left_at IS NULL"
+    ).bind(conversation_id).fetch_all(&state.pool).await;
+    if let Ok(user_ids) = recipients {
+        for user_id in user_ids {
+            let _ = state.events.send(UserEvent { user_id, event: event.to_owned(), conversation_id: Some(conversation_id) });
+        }
+    }
+}
+
+async fn event_stream(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let user_id = current_user(&state, &headers).await?;
+    let receiver = state.events.subscribe();
+    let stream = BroadcastStream::new(receiver).filter_map(move |message| {
+        let user_id = user_id;
+        async move {
+            match message {
+                Ok(item) if item.user_id == user_id => {
+                    let mut event = Event::default().event(item.event);
+                    if let Some(conversation_id) = item.conversation_id {
+                        event = event.json_data(serde_json::json!({"conversation_id": conversation_id})).ok()?;
+                    }
+                    Some(Ok(event))
+                }
+                _ => None,
+            }
+        }
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)).text("keepalive")))
 }
 
 #[derive(Debug)]
@@ -360,6 +405,7 @@ struct UploadCompleted {
 
 pub fn router(state: MessagingState) -> Router {
     Router::new()
+        .route("/events", get(event_stream))
         .route("/devices", get(list_devices).post(create_device))
         .route("/devices/{id}/bind", post(bind_device))
         .route("/devices/{id}/key-package", put(update_device_key_package))
@@ -1211,6 +1257,7 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
     }
     sqlx::query("UPDATE conversations SET updated_at=NOW() WHERE id=$1").bind(conversation_id).execute(&mut *tx).await.map_err(|_|ApiError::internal())?;
     tx.commit().await.map_err(|_|ApiError::internal())?;
+    publish_conversation_event(&state, conversation_id, "message").await;
     let created_at:String=sqlx::query_scalar("SELECT created_at::text FROM encrypted_messages WHERE id=$1").bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     Ok((StatusCode::CREATED,Json(MessageItem{id:input.id,sender_user_id:user_id,sender_device_id:input.device_id,protocol_version:input.protocol_version,envelope:URL_SAFE_NO_PAD.encode(envelope),reply_to_message_id:input.reply_to_message_id,attachment_ids:input.attachment_ids,recipient_device_id:input.recipient_device_id,created_at,edited_at:None,deleted:false})))
 }
@@ -1231,6 +1278,8 @@ async fn edit_message(State(state):State<MessagingState>,Path(message_id):Path<U
     let result=sqlx::query("UPDATE encrypted_messages m SET envelope=$1,protocol_version=$2,sender_device_id=$5,edited_at=NOW() WHERE m.id=$3 AND m.sender_user_id=$4 AND m.deleted_at IS NULL AND substring(m.envelope from 1 for 5)=decode('4c574b3101','hex') AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$4 AND cm.left_at IS NULL)")
         .bind(envelope).bind(input.protocol_version).bind(message_id).bind(user_id).bind(device_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable ou modification non autorisée."));}
+    let conversation_id: Uuid = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=$1").bind(message_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    publish_conversation_event(&state, conversation_id, "message").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1262,6 +1311,7 @@ async fn delete_message(State(state):State<MessagingState>,Path(message_id):Path
     for attachment_id in attachment_ids {
         let _ = fs::remove_dir_all(state.attachment_dir(attachment_id)).await;
     }
+    publish_conversation_event(&state, conversation_id, "message").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1312,6 +1362,8 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
     if blocked { return Err(ApiError::new(StatusCode::FORBIDDEN, "Une relation de blocage empêche cette réaction.")); }
     sqlx::query("INSERT INTO message_reactions(id,message_id,actor_user_id,actor_device_id,client_reaction_id,envelope) VALUES($1,$2,$3,$4,$1,$5)")
         .bind(input.id).bind(message_id).bind(user_id).bind(input.device_id).bind(envelope.clone()).execute(&state.pool).await.map_err(|e|if matches!(e,sqlx::Error::Database(ref d) if d.code().as_deref()==Some("23505")){ApiError::new(StatusCode::CONFLICT,"Réaction déjà envoyée.")}else{ApiError::internal()})?;
+    let conversation_id: Uuid = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=$1").bind(message_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    publish_conversation_event(&state, conversation_id, "reaction").await;
     let created_at:String=sqlx::query_scalar("SELECT created_at::text FROM message_reactions WHERE id=$1")
         .bind(input.id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     Ok((StatusCode::CREATED,Json(ReactionItem{id:input.id,message_id,actor_user_id:user_id,actor_device_id:input.device_id,envelope:URL_SAFE_NO_PAD.encode(envelope),created_at})))
@@ -1323,6 +1375,8 @@ async fn remove_reaction(State(state):State<MessagingState>,Path(reaction_id):Pa
     let result=sqlx::query("DELETE FROM message_reactions WHERE id=$1 AND actor_user_id=$2")
         .bind(reaction_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Réaction introuvable."));}
+    let conversation_id: Uuid = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=(SELECT message_id FROM message_reactions WHERE id=$1)").bind(reaction_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?.unwrap_or_else(Uuid::nil);
+    if !conversation_id.is_nil() { publish_conversation_event(&state, conversation_id, "reaction").await; }
     Ok(StatusCode::NO_CONTENT)
 }
 
