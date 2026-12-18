@@ -903,7 +903,7 @@
   }
 
   async function loadConversationMessages(conversation) {
-    if (!cryptoClient || !conversation) return;
+    if (!cryptoClient || !conversation || selectedConversation?.id !== conversation.id) return;
     if (loadingMessages) {
       if (selectedConversation?.id !== conversation.id) queuedMessageConversation = conversation;
       return;
@@ -1060,8 +1060,10 @@
       await client.markProcessed(conversation.id, result.id + ":reaction");
       await loadConversationMessages(conversation);
     } catch (error) {
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Réaction impossible : " + readableError(error);
+      if (selectedConversation?.id === conversation.id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Réaction impossible : " + readableError(error);
+      }
     }
   }
 
@@ -1072,8 +1074,10 @@
       await request("/api/reactions/" + encodeURIComponent(reaction.id), { method: "DELETE", body: JSON.stringify({}) });
       await loadConversationMessages(conversation);
     } catch (error) {
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Suppression de la réaction impossible : " + readableError(error);
+      if (selectedConversation?.id === conversation.id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Suppression de la réaction impossible : " + readableError(error);
+      }
     }
   }
 
@@ -1101,6 +1105,7 @@
     if (updated == null || updated.trim() === "" || updated === message.localText) return;
     const conversation = selectedConversation;
     const client = cryptoClient;
+    let serverUpdated = false;
     try {
       const encrypted = await client.encryptMessage(
         conversation.id,
@@ -1114,29 +1119,44 @@
           envelope: client.encodeEnvelope(client.wrapEnvelope("application", encrypted)),
         }),
       });
+      serverUpdated = true;
       const latest = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
       const changed = latest.find(item => item.id === message.id);
       if (changed) await client.markProcessed(conversation.id, messageVersionKey(changed));
       await loadConversationMessages(conversation);
     } catch (error) {
-      try { await client.saveLocalMessage(message.id, message.localText || ""); } catch {}
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Modification impossible : " + readableError(error);
+      if (!serverUpdated) {
+        try { await client.saveLocalMessage(message.id, message.localText || ""); } catch {}
+      }
+      if (selectedConversation?.id === conversation.id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = serverUpdated
+          ? "Message modifié, mais l’actualisation de la conversation a échoué : " + readableError(error)
+          : "Modification impossible : " + readableError(error);
+        if (serverUpdated) void loadConversationMessages(conversation);
+      } else {
+        console.error("Échec de l’actualisation du message " + message.id, error);
+      }
     }
   }
 
   async function deleteMessage(message) {
     if (!window.confirm("Supprimer définitivement ce message pour tous les membres ?")) return;
     const conversation = selectedConversation;
-    const client = cryptoClient;
     try {
       await request("/api/messages/" + encodeURIComponent(message.id), { method: "DELETE", body: JSON.stringify({}) });
-      replyTarget = replyTarget?.id === message.id ? null : replyTarget;
-      if (!replyTarget) $("#reply-preview").hidden = true;
-      await loadConversationMessages(conversation);
+      if (selectedConversation?.id === conversation.id) {
+        replyTarget = replyTarget?.id === message.id ? null : replyTarget;
+        if (!replyTarget) $("#reply-preview").hidden = true;
+        await loadConversationMessages(conversation);
+      }
     } catch (error) {
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Suppression impossible : " + readableError(error);
+      if (selectedConversation?.id === conversation.id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Suppression impossible : " + readableError(error);
+      } else {
+        console.error("Échec de la suppression du message " + message.id, error);
+      }
     }
   }
 
@@ -1248,8 +1268,9 @@
           attachment_ids: [upload.id],
         }),
       });
-      await client.markProcessed(conversation.id, messageVersionKey(result));
       messageSent = true;
+      try { await client.markProcessed(conversation.id, messageVersionKey(result)); }
+      catch (stateError) { console.error("Pièce jointe envoyée, mais l’accusé local n’a pas été enregistré.", stateError); }
       if (selectedConversation?.id === conversation.id) {
         if (replyTarget?.id === replyToMessageId) {
           replyTarget = null;
@@ -1358,7 +1379,8 @@
           attachment_ids: [],
         }),
       });
-      await client.markProcessed(conversation.id, messageVersionKey(result));
+      try { await client.markProcessed(conversation.id, messageVersionKey(result)); }
+      catch (stateError) { console.error("Message envoyé, mais l’accusé local n’a pas été enregistré.", stateError); }
       if (conversationDrafts.get(conversation.id)?.trim() === text) conversationDrafts.delete(conversation.id);
       if (selectedConversation?.id === conversation.id) {
         if (input.value.trim() === text) input.value = "";
