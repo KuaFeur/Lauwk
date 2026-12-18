@@ -30,7 +30,7 @@
   let messagePollTimer = null;
   let conversationPollTimer = null;
   let refreshingConversations = false;
-  let loadingMessages = false;
+  const loadingMessageConversations = new Set();
   let replyTarget = null;
   let reactionsByMessage = new Map();
   const joinedDeviceConversations = new Set();
@@ -57,7 +57,18 @@
 
   function readableError(error, fallback = "Une erreur inattendue est survenue.") {
     if (typeof error === "string" && error.trim()) return error.trim();
+    if (error instanceof Error && error.message.trim()) return error.message.trim();
     if (error && typeof error.message === "string" && error.message.trim()) return error.message.trim();
+    if (error !== undefined && error !== null) {
+      try {
+        const rendered = String(error);
+        if (rendered && rendered !== "[object Object]") return rendered;
+      } catch {}
+      try {
+        const serialized = JSON.stringify(error);
+        if (serialized && serialized !== "{}") return serialized;
+      } catch {}
+    }
     return fallback;
   }
 
@@ -145,6 +156,22 @@
     return (username || "?").trim().slice(0, 1).toUpperCase();
   }
 
+  function renderConversationAvatar(element, member, label) {
+    element.replaceChildren(document.createTextNode(initials(label)));
+    element.style.backgroundImage = "";
+    element.setAttribute("aria-label", "Profil de " + label);
+    if (!member?.avatar_url) return;
+
+    const image = document.createElement("img");
+    image.className = "avatar-photo";
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.src = member.avatar_url;
+    image.addEventListener("error", () => image.remove(), { once: true });
+    element.append(image);
+  }
+
   async function showAccount(user) {
     pendingLogin = null;
     currentUser = user;
@@ -181,8 +208,8 @@
     } catch (error) {
       cryptoClient = null;
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Impossible de préparer cet appareil : " + error.message;
-      $("#create-crypto-hint").querySelector("span:last-child").textContent = "Préparation impossible : " + error.message;
+      $("#crypto-status").textContent = "Impossible de préparer cet appareil : " + readableError(error);
+      $("#create-crypto-hint").querySelector("span:last-child").textContent = "Préparation impossible : " + readableError(error);
       conversations = [];
       renderConversationList();
     }
@@ -217,7 +244,7 @@
       }
       await showAccount(result.user);
     } catch (error) {
-      showAuthStatus(error.message);
+      showAuthStatus(readableError(error));
     } finally {
       setBusy(form, false);
     }
@@ -239,7 +266,7 @@
       pendingLogin = null;
       await showAccount(result.user);
     } catch (error) {
-      showAuthStatus(error.message);
+      showAuthStatus(readableError(error));
       $("#login-second-factor-code").select();
     } finally {
       setBusy(loginSecondFactorForm, false);
@@ -366,7 +393,7 @@
       if (empty) {
         const description = $("p", empty);
         if (description) description.textContent =
-          "Impossible de charger vos discussions sur cet appareil. " + error.message;
+          "Impossible de charger vos discussions sur cet appareil. " + readableError(error);
       }
     }
   }
@@ -395,7 +422,7 @@
         } catch (error) {
           if (selectedConversation?.id === conversation.id) {
             $("#crypto-status").hidden = false;
-            $("#crypto-status").textContent = "Impossible de sécuriser la conversation : " + error.message;
+            $("#crypto-status").textContent = "Impossible de sécuriser la conversation : " + readableError(error);
           }
         }
       }
@@ -575,21 +602,21 @@
             try { await refreshDeviceKeyPackage(true); }
             catch (refreshError) {
               $("#crypto-status").hidden = false;
-              $("#crypto-status").textContent = "Conversation sécurisée, mais le renouvellement des clés a échoué : " + refreshError.message;
+              $("#crypto-status").textContent = "Conversation sécurisée, mais le renouvellement des clés a échoué : " + readableError(refreshError);
             }
           } catch (error) {
-            let detail = error.message;
+            let detail = readableError(error);
             try {
               // A rejected Welcome may have consumed the one-time init key. Publish a
               // fresh KeyPackage before asking the inviter to create a replacement Welcome.
               await refreshDeviceKeyPackage(true);
             } catch (refreshError) {
-              detail += " · Renouvellement de la clé impossible : " + refreshError.message;
+              detail += " · Renouvellement de la clé impossible : " + readableError(refreshError);
             }
             try {
               await cryptoClient.markProcessed(conversation.id, key);
             } catch (persistError) {
-              detail += " · Sauvegarde de l’état impossible : " + persistError.message;
+              detail += " · Sauvegarde de l’état impossible : " + readableError(persistError);
             }
             conversationCryptoErrors.set(conversation.id, detail);
             $("#crypto-status").hidden = false;
@@ -678,7 +705,7 @@
               accept.textContent = "Invitation acceptée";
             } catch (error) {
               accept.disabled = false;
-              accept.textContent = error.message;
+              accept.textContent = readableError(error);
             }
           });
           const decline = document.createElement("button");
@@ -696,7 +723,7 @@
               decline.remove();
             } catch (error) {
               decline.disabled = false;
-              decline.textContent = error.message;
+              decline.textContent = readableError(error);
             }
           });
           card.append(heading, name, accept, decline);
@@ -721,7 +748,7 @@
             try { await downloadEncryptedAttachment(message, attachmentMetadata); }
             catch (error) {
               $("#crypto-status").hidden = false;
-              $("#crypto-status").textContent = "Téléchargement impossible : " + error.message;
+              $("#crypto-status").textContent = "Téléchargement impossible : " + readableError(error);
             } finally { download.disabled = false; }
           });
           card.append(fileIcon, details, download);
@@ -810,8 +837,8 @@
   }
 
   async function loadConversationMessages(conversation) {
-    if (!cryptoClient || loadingMessages || !conversation) return;
-    loadingMessages = true;
+    if (!cryptoClient || !conversation || loadingMessageConversations.has(conversation.id)) return;
+    loadingMessageConversations.add(conversation.id);
     const input = $("#message-input");
     const send = $("#composer-send");
     input.disabled = true;
@@ -881,6 +908,7 @@
       // Requiring messages.length > 0 deadlocked brand-new direct conversations:
       // the composer stayed disabled, so nobody could send the first application message.
       const groupReady = hasGroup;
+      if (selectedConversation?.id !== conversation.id) return;
       if (!groupReady) {
         $("#crypto-status").hidden = false;
         const cryptoError = conversationCryptoErrors.get(conversation.id);
@@ -920,13 +948,16 @@
       send.disabled = !groupReady;
       $("#attach-button").disabled = !groupReady;
     } catch (error) {
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Impossible de charger cette conversation : " + readableError(error, "La synchronisation sécurisée a échoué. Réessayez dans un instant.");
-      input.disabled = true;
-      send.disabled = true;
-      $("#attach-button").disabled = true;
+      console.error("Échec du chargement de la conversation " + conversation.id, error);
+      if (selectedConversation?.id === conversation.id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Impossible de charger cette conversation : " + readableError(error, "La synchronisation sécurisée a échoué. Réessayez dans un instant.");
+        input.disabled = true;
+        send.disabled = true;
+        $("#attach-button").disabled = true;
+      }
     } finally {
-      loadingMessages = false;
+      loadingMessageConversations.delete(conversation.id);
     }
   }
 
@@ -946,7 +977,7 @@
       await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Réaction impossible : " + error.message;
+      $("#crypto-status").textContent = "Réaction impossible : " + readableError(error);
     }
   }
 
@@ -958,7 +989,7 @@
       await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Suppression de la réaction impossible : " + error.message;
+      $("#crypto-status").textContent = "Suppression de la réaction impossible : " + readableError(error);
     }
   }
 
@@ -1006,7 +1037,7 @@
     } catch (error) {
       try { await client.saveLocalMessage(message.id, message.localText || ""); } catch {}
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Modification impossible : " + error.message;
+      $("#crypto-status").textContent = "Modification impossible : " + readableError(error);
     }
   }
 
@@ -1021,7 +1052,7 @@
       await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Suppression impossible : " + error.message;
+      $("#crypto-status").textContent = "Suppression impossible : " + readableError(error);
     }
   }
 
@@ -1141,7 +1172,7 @@
         try { await request("/api/attachments/" + encodeURIComponent(uploadId), { method: "DELETE", body: JSON.stringify({}) }); } catch {}
       }
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Transfert impossible : " + error.message;
+      $("#crypto-status").textContent = "Transfert impossible : " + readableError(error);
     } finally {
       attachButton.disabled = !cryptoClient || !selectedConversation || !client.hasGroup(conversation.id);
       sendButton.disabled = !cryptoClient || !selectedConversation || !client.hasGroup(conversation.id);
@@ -1227,7 +1258,7 @@
       await loadConversationMessages(conversation);
     } catch (error) {
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Envoi impossible : " + error.message;
+      $("#crypto-status").textContent = "Envoi impossible : " + readableError(error);
     } finally {
       send.disabled = false;
       input.focus();
@@ -1292,7 +1323,7 @@
       createDialog.close();
       openConversation(conversation);
     } catch (err) {
-      error.textContent = err.message;
+      error.textContent = readableError(err);
     } finally {
       button.disabled = false;
     }
@@ -1349,7 +1380,7 @@
     };
     callConnection.onicecandidate = event => {
       if (event.candidate) sendCallSignal("ice", event.candidate.toJSON()).catch(error => {
-        $("#call-dialog-status").textContent = error.message;
+        $("#call-dialog-status").textContent = readableError(error);
       });
     };
     callConnection.onconnectionstatechange = () => {
@@ -1390,7 +1421,7 @@
         }
       }
     } catch (error) {
-      $("#call-dialog-status").textContent = error.message;
+      $("#call-dialog-status").textContent = readableError(error);
     }
   }
 
@@ -1423,7 +1454,7 @@
       beginCallSignalPolling();
     } catch (error) {
       await teardownCall(true);
-      openSettingsDialog("Impossible de lancer l’appel", error.message);
+      openSettingsDialog("Impossible de lancer l’appel", readableError(error));
     } finally { button.disabled = false; }
   }
 
@@ -1456,7 +1487,7 @@
       await prepareCallPeer(false);
       beginCallSignalPolling();
     } catch (error) {
-      $("#call-dialog-status").textContent = error.message;
+      $("#call-dialog-status").textContent = readableError(error);
       await teardownCall(true);
     }
   }
@@ -1511,7 +1542,7 @@
       });
     } catch (error) {
       const message = document.createElement("p");
-      message.textContent = error.message;
+      message.textContent = readableError(error);
       container.append(message);
     }
   }
@@ -1635,7 +1666,7 @@
         currentUser.avatar = null;
         renderProfileAvatar(currentUser);
         status.textContent = "Photo supprimée.";
-      } catch (error) { status.textContent = error.message; }
+      } catch (error) { status.textContent = readableError(error); }
       finally { removeAvatar.disabled = false; }
     });
     form.append(label, fileLabel, status, save, removeAvatar);
@@ -1671,7 +1702,7 @@
         renderProfileAvatar(currentUser);
         status.textContent = "Profil mis à jour.";
         setTimeout(() => settingsDialog.close(), 450);
-      } catch (error) { status.textContent = error.message; }
+      } catch (error) { status.textContent = readableError(error); }
       finally { save.disabled = false; }
     });
   }
@@ -1764,16 +1795,16 @@
             if (!window.confirm("Supprimer cette clé d’accès ?")) return;
             remove.disabled = true;
             try { await request("/api/auth/passkeys/" + encodeURIComponent(key.id), { method: "DELETE" }); await refresh(); }
-            catch (error) { status.textContent = error.message; remove.disabled = false; }
+            catch (error) { status.textContent = readableError(error); remove.disabled = false; }
           });
           row.append(label, date, remove); list.append(row);
         });
-      } catch (error) { status.textContent = error.message; }
+      } catch (error) { status.textContent = readableError(error); }
     }
     add.addEventListener("click", async () => {
       add.disabled = true; status.textContent = "Enregistrement de la clé…";
       try { await createPasskey(); status.textContent = "Clé d’accès ajoutée."; await refresh(); }
-      catch (error) { status.textContent = error.message; }
+      catch (error) { status.textContent = readableError(error); }
       finally { add.disabled = false; }
     });
     await refresh();
@@ -1822,7 +1853,7 @@
       setAuthTab("login");
       showAuthStatus("Vous êtes déconnecté.", true);
     } catch (error) {
-      openSettingsDialog("Déconnexion impossible", error.message);
+      openSettingsDialog("Déconnexion impossible", readableError(error));
     } finally {
       button.disabled = false;
     }
@@ -1889,7 +1920,7 @@
     setButtonBusy(button, true, "Vérification de la clé…");
     showAuthStatus("");
     try { await authenticateWithPasskey(); }
-    catch (error) { showAuthStatus(error.message); }
+    catch (error) { showAuthStatus(readableError(error)); }
     finally { setButtonBusy(button, false); }
   }
   $("#passkey-login-button").addEventListener("click", () => runPasskeyLogin($("#passkey-login-button")));
@@ -1931,7 +1962,7 @@
             $("#twofa-button span").textContent = "Application OTP ou clé d’accès.";
             status.textContent = "Double authentification désactivée.";
             form.remove();
-          } catch (error) { status.textContent = error.message; disable.disabled = false; }
+          } catch (error) { status.textContent = readableError(error); disable.disabled = false; }
         });
       } else {
         const setup = document.createElement("button");
@@ -1972,7 +2003,7 @@
             code.disabled = false; enable.disabled = false;
             status.textContent = "Scannez le QR code, ou saisissez la clé secrète manuellement, puis confirmez avec le code généré.";
             setup.textContent = "Clé générée";
-          } catch (error) { status.textContent = error.message; setup.disabled = false; }
+          } catch (error) { status.textContent = readableError(error); setup.disabled = false; }
         });
         form.append(setup, qrPanel, secretLabel, codeLabel, code, enable);
         form.addEventListener("submit", async event => {
@@ -1982,12 +2013,12 @@
             $("#twofa-button span").textContent = "Activée — gérer";
             status.textContent = "Double authentification activée. Le code OTP sera demandé à chaque connexion.";
             form.remove();
-          } catch (error) { status.textContent = error.message; enable.disabled = false; }
+          } catch (error) { status.textContent = readableError(error); enable.disabled = false; }
         });
       }
       content.append(form, status);
       password.focus();
-    } catch (error) { content.replaceChildren(); status.textContent = error.message; content.append(status); }
+    } catch (error) { content.replaceChildren(); status.textContent = readableError(error); content.append(status); }
   }
   $("#twofa-button").addEventListener("click", openTwoFactorDialog);
   async function openDevicesDialog() {
@@ -2049,7 +2080,7 @@
             });
           } catch (error) {
             revoke.disabled = false;
-            openSettingsDialog("Révocation impossible", error.message);
+            openSettingsDialog("Révocation impossible", readableError(error));
           }
         });
         row.append(details, revoke);
@@ -2058,7 +2089,7 @@
     } catch (error) {
       content.replaceChildren();
       const message = document.createElement("p");
-      message.textContent = error.message;
+      message.textContent = readableError(error);
       content.append(message);
     }
   }
@@ -2107,14 +2138,14 @@
               await refresh();
             } catch (error) {
               unblock.disabled = false;
-              status.textContent = error.message;
+              status.textContent = readableError(error);
             }
           });
           row.append(name, unblock);
           list.append(row);
         });
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = readableError(error);
       }
     }
 
@@ -2127,7 +2158,7 @@
         field.value = "";
         await refresh();
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = readableError(error);
       } finally {
         add.disabled = false;
       }
@@ -2202,7 +2233,7 @@
         setAuthTab("register");
         showAuthStatus("Le compte a été supprimé. Votre ancien historique est anonymisé.", true);
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = readableError(error);
         submit.disabled = false;
       }
     });
