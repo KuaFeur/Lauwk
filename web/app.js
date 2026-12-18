@@ -352,11 +352,7 @@
       const peer = conversation.kind === "direct"
         ? (conversation.members || []).find(member => member.user_id !== currentUser?.id)
         : null;
-      avatar.textContent = initials(conversationTitle(conversation));
-      if (peer?.avatar_url) {
-        avatar.textContent = "";
-        avatar.style.backgroundImage = "url('" + peer.avatar_url + "')";
-      }
+      renderConversationAvatar(avatar, peer, conversationTitle(conversation));
       const body = document.createElement("span");
       body.className = "conversation-item-body";
       const name = document.createElement("strong");
@@ -1348,9 +1344,7 @@
     const peer = conversation.kind === "direct"
       ? (conversation.members || []).find(member => member.user_id !== currentUser?.id)
       : null;
-    $("#chat-avatar").textContent = initials(conversationTitle(conversation));
-    $("#chat-avatar").style.backgroundImage = peer?.avatar_url ? "url('" + peer.avatar_url + "')" : "";
-    if (peer?.avatar_url) $("#chat-avatar").textContent = "";
+    renderConversationAvatar($("#chat-avatar"), peer, conversationTitle(conversation));
     $("#chat-header").hidden = false;
     $("#chat-empty").hidden = true;
     $("#message-area").hidden = false;
