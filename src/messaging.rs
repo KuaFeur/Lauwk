@@ -286,6 +286,7 @@ struct MemberItem {
     user_id: Uuid,
     username: String,
     role: String,
+    avatar_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -357,6 +358,7 @@ pub fn router(state: MessagingState) -> Router {
         .route("/blocks/{username}", delete(remove_block))
         .route("/devices/{id}", delete(revoke_device))
         .route("/users/{username}/devices", get(list_user_device_bundles))
+        .route("/users/{id}/avatar", get(get_member_avatar))
         .route("/conversations", get(list_conversations))
         .route("/conversations/direct", post(create_direct))
         .route("/conversations/group", post(create_group))
@@ -687,6 +689,39 @@ async fn revoke_device(State(state):State<MessagingState>,Path(device_id):Path<U
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn get_member_avatar(
+    State(state): State<MessagingState>,
+    Path(target_user_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let viewer_id = current_user(&state, &headers).await?;
+    let row = sqlx::query(
+        "SELECT u.avatar_mime,u.avatar_data FROM users u
+         WHERE u.id=$2 AND u.disabled_at IS NULL
+           AND EXISTS (
+             SELECT 1 FROM conversation_members mine
+             JOIN conversation_members peer ON peer.conversation_id=mine.conversation_id
+             WHERE mine.user_id=$1 AND peer.user_id=u.id
+               AND mine.left_at IS NULL AND peer.left_at IS NULL
+           )"
+    )
+    .bind(viewer_id)
+    .bind(target_user_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?
+    .ok_or(ApiError::new(StatusCode::NOT_FOUND, "Photo de profil introuvable."))?;
+    let mime: Option<String> = row.try_get("avatar_mime").map_err(|_| ApiError::internal())?;
+    let data: Option<Vec<u8>> = row.try_get("avatar_data").map_err(|_| ApiError::internal())?;
+    let (mime, data) = match (mime, data) {
+        (Some(mime), Some(data)) => (mime, data),
+        _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "Photo de profil introuvable.")),
+    };
+    let mut response = (StatusCode::OK, [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=300".to_owned())], axum::body::Body::from(data)).into_response();
+    response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    Ok(response)
+}
+
 async fn list_conversations(State(state): State<MessagingState>, headers: HeaderMap) -> Result<Json<Vec<ConversationItem>>, ApiError> {
     let user_id = current_user(&state, &headers).await?;
     let rows = sqlx::query(
@@ -696,12 +731,15 @@ async fn list_conversations(State(state): State<MessagingState>, headers: Header
     for row in rows {
         let id: Uuid = row.try_get("id").map_err(|_| ApiError::internal())?;
         let members = sqlx::query(
-            "SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role FROM conversation_members cm              JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at"
+            "SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role,(u.avatar_mime IS NOT NULL AND u.disabled_at IS NULL) AS has_avatar FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at"
         ).bind(id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
         let members = members.into_iter().map(|m| Ok(MemberItem {
             user_id: m.try_get("user_id").map_err(|_| ApiError::internal())?,
             username: m.try_get("username").map_err(|_| ApiError::internal())?,
             role: m.try_get("role").map_err(|_| ApiError::internal())?,
+            avatar_url: if m.try_get::<bool, _>("has_avatar").map_err(|_| ApiError::internal())? {
+                Some(format!("/api/users/{}/avatar", m.try_get::<Uuid, _>("user_id").map_err(|_| ApiError::internal())?))
+            } else { None },
         })).collect::<Result<Vec<_>, ApiError>>()?;
         items.push(ConversationItem {
             id,
@@ -914,12 +952,15 @@ async fn decline_group_invitation(
 async fn conversation_response(state: &MessagingState, id: Uuid, status: StatusCode) -> Result<(StatusCode, Json<ConversationItem>), ApiError> {
     let row = sqlx::query("SELECT id,kind,metadata_envelope,created_at::text AS created_at,updated_at::text AS updated_at FROM conversations WHERE id=$1")
         .bind(id).fetch_one(&state.pool).await.map_err(|_| ApiError::internal())?;
-    let rows = sqlx::query("SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at")
+    let rows = sqlx::query("SELECT u.id AS user_id,CASE WHEN u.disabled_at IS NOT NULL THEN 'Utilisateur inconnu' ELSE u.username END AS username,cm.role,(u.avatar_mime IS NOT NULL AND u.disabled_at IS NULL) AS has_avatar FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.left_at IS NULL ORDER BY cm.joined_at")
         .bind(id).fetch_all(&state.pool).await.map_err(|_| ApiError::internal())?;
     let members = rows.into_iter().map(|m| Ok(MemberItem {
         user_id:m.try_get("user_id").map_err(|_|ApiError::internal())?,
         username:m.try_get("username").map_err(|_|ApiError::internal())?,
         role:m.try_get("role").map_err(|_|ApiError::internal())?,
+        avatar_url: if m.try_get::<bool,_>("has_avatar").map_err(|_|ApiError::internal())? {
+            Some(format!("/api/users/{}/avatar", m.try_get::<Uuid,_>("user_id").map_err(|_|ApiError::internal())?))
+        } else { None },
     })).collect::<Result<Vec<_>,ApiError>>()?;
     Ok((status,Json(ConversationItem {
         id:row.try_get("id").map_err(|_|ApiError::internal())?,
