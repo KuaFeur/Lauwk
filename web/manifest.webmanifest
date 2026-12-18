@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Lauwk — Messagerie privée",
+  "short_name": "Lauwk",
+  "description": "Messagerie privée, conversations à deux et groupes fermés.",
+  "lang": "fr",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#062D2B",
+  "theme_color": "#062D2B",
+  "icons": [
+    {
+      "src": "/assets/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
