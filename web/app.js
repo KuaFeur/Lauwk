@@ -529,7 +529,7 @@
     for (let page = 0; page <= MLS_SYNC_MAX_PAGES; page++) {
       const cursor = before ? "&before=" + encodeURIComponent(before) : "";
       const batch = await request(
-        "/api/conversations/" + encodeURIComponent(conversationId) + "/messages?sync=1" + cursor
+        "/api/conversations/" + encodeURIComponent(conversationId) + "/messages?sync=true" + cursor
       );
       if (!Array.isArray(batch)) throw new Error("Réponse de synchronisation MLS invalide.");
       collected.push(...batch);
