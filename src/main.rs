@@ -25,6 +25,8 @@ const CRYPTO_WASM: &[u8] = include_bytes!("../web/crypto-pkg/lauwk_crypto_protot
 const MOTION: &str = include_str!("../web/motion.js");
 const LOGO: &str = include_str!("../assets/lauwk-logo.svg");
 const FAVICON: &str = include_str!("../assets/favicon.svg");
+const APP_ICON: &str = include_str!("../assets/app-icon.svg");
+const WEB_MANIFEST: &str = include_str!("../web/manifest.webmanifest");
 const LEGAL_CSS: &str = include_str!("../web/legal.css");
 const LEGAL_NOTICES: &str = include_str!("../web/mentions-legales.html");
 const PRIVACY: &str = include_str!("../web/confidentialite.html");
@@ -114,6 +116,14 @@ async fn favicon() -> ([(header::HeaderName, header::HeaderValue); 1], &'static 
     )
 }
 
+async fn app_icon() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))], APP_ICON)
+}
+
+async fn web_manifest() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
+    ([(header::CONTENT_TYPE, HeaderValue::from_static("application/manifest+json; charset=utf-8"))], WEB_MANIFEST)
+}
+
 async fn legal_css() -> ([(header::HeaderName, header::HeaderValue); 1], &'static str) {
     (
         [(
@@ -181,6 +191,8 @@ async fn main() {
         .route("/assets/motion.js", get(motion))
         .route("/assets/lauwk-logo.svg", get(logo))
         .route("/favicon.svg", get(favicon))
+        .route("/assets/app-icon.svg", get(app_icon))
+        .route("/manifest.webmanifest", get(web_manifest))
         .route("/assets/legal.css", get(legal_css))
         .route("/mentions-legales", get(legal_notices))
         .route("/confidentialite", get(privacy))
