@@ -1078,6 +1078,7 @@
     if (!cryptoClient || !selectedConversation) return;
     const conversation = selectedConversation;
     const client = cryptoClient;
+    const replyToMessageId = replyTarget?.id || null;
     const attachButton = $("#attach-button");
     const sendButton = $("#composer-send");
     attachButton.disabled = true;
@@ -1131,8 +1132,10 @@
           error.status = response.status;
           throw error;
         }
-        $("#crypto-status").hidden = false;
-        $("#crypto-status").textContent = "Transfert chiffré : " + Math.round((index + 1) / chunkCount * 100) + "%";
+        if (selectedConversation?.id === conversation.id) {
+          $("#crypto-status").hidden = false;
+          $("#crypto-status").textContent = "Transfert chiffré : " + Math.round((index + 1) / chunkCount * 100) + "%";
+        }
       }
       await request("/api/attachments/uploads/" + encodeURIComponent(upload.id), {
         method: "POST", body: JSON.stringify({}),
@@ -1164,26 +1167,40 @@
           device_id: client.deviceId,
           protocol_version: 1,
           envelope: client.encodeEnvelope(envelope),
-          reply_to_message_id: replyTarget?.id || null,
+          reply_to_message_id: replyToMessageId,
           attachment_ids: [upload.id],
         }),
       });
       await client.markProcessed(conversation.id, messageVersionKey(result));
       messageSent = true;
-      replyTarget = null;
-      $("#reply-preview").hidden = true;
-      $("#crypto-status").hidden = true;
-      await loadConversationMessages(selectedConversation);
+      if (selectedConversation?.id === conversation.id) {
+        if (replyTarget?.id === replyToMessageId) {
+          replyTarget = null;
+          $("#reply-preview").hidden = true;
+        }
+        $("#crypto-status").hidden = true;
+        await loadConversationMessages(conversation);
+      }
     } catch (error) {
       if (uploadId && !messageSent) {
         try { await request("/api/attachments/" + encodeURIComponent(uploadId), { method: "DELETE", body: JSON.stringify({}) }); } catch {}
       }
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Transfert impossible : " + readableError(error);
+      if (selectedConversation?.id === conversation.id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Transfert impossible : " + readableError(error);
+      } else {
+        console.error("Échec du transfert dans la conversation " + conversation.id, error);
+      }
     } finally {
-      attachButton.disabled = !cryptoClient || !selectedConversation || !(await client.hasGroup(conversation.id));
-      sendButton.disabled = !cryptoClient || !selectedConversation || !(await client.hasGroup(conversation.id));
       $("#attachment-input").value = "";
+      if (selectedConversation?.id === conversation.id) {
+        let groupReady = false;
+        if (!loadingMessages) {
+          try { groupReady = await client.hasGroup(conversation.id); } catch {}
+        }
+        attachButton.disabled = !groupReady;
+        sendButton.disabled = !groupReady;
+      }
     }
   }
 
@@ -1236,6 +1253,7 @@
     const send = $("#composer-send");
     const text = input.value.trim();
     if (!text) return;
+    const replyToMessageId = replyTarget?.id || null;
     const bytes = new TextEncoder().encode(text);
     if (bytes.length > 1024 * 1024) {
       $("#crypto-status").hidden = false;
@@ -1244,6 +1262,9 @@
     }
     send.disabled = true;
     try {
+      if (!(await client.hasGroup(conversation.id))) {
+        throw new Error("Cette conversation n’est pas encore prête sur cet appareil.");
+      }
       const id = crypto.randomUUID();
       const encrypted = await client.encryptMessage(conversation.id, bytes, id);
       const envelope = client.wrapEnvelope("application", encrypted);
@@ -1254,21 +1275,37 @@
           device_id: client.deviceId,
           protocol_version: 1,
           envelope: client.encodeEnvelope(envelope),
-          reply_to_message_id: replyTarget?.id || null,
+          reply_to_message_id: replyToMessageId,
           attachment_ids: [],
         }),
       });
       await client.markProcessed(conversation.id, messageVersionKey(result));
-      input.value = "";
-      replyTarget = null;
-      $("#reply-preview").hidden = true;
-      await loadConversationMessages(conversation);
+      if (selectedConversation?.id === conversation.id) {
+        if (input.value.trim() === text) input.value = "";
+        if (replyTarget?.id === replyToMessageId) {
+          replyTarget = null;
+          $("#reply-preview").hidden = true;
+        }
+        await loadConversationMessages(conversation);
+      }
     } catch (error) {
-      $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Envoi impossible : " + readableError(error);
+      if (selectedConversation?.id === conversation.id) {
+        $("#crypto-status").hidden = false;
+        $("#crypto-status").textContent = "Envoi impossible : " + readableError(error);
+      } else {
+        console.error("Échec de l’envoi dans la conversation " + conversation.id, error);
+      }
     } finally {
-      send.disabled = false;
-      input.focus();
+      if (selectedConversation?.id === conversation.id) {
+        let groupReady = false;
+        if (!loadingMessages) {
+          try { groupReady = await client.hasGroup(conversation.id); } catch {}
+        }
+        send.disabled = !groupReady;
+        input.disabled = !groupReady;
+        $("#attach-button").disabled = !groupReady;
+        input.focus();
+      }
     }
   }
 
@@ -1338,6 +1375,9 @@
 
   function openConversation(conversation) {
     selectedConversation = conversation;
+    replyTarget = null;
+    $("#reply-preview").hidden = true;
+    $("#crypto-status").hidden = true;
     $("#chat-title").textContent = conversationTitle(conversation);
     $("#chat-subtitle").textContent = conversation.kind === "group"
       ? (conversation.members?.length || 0) + " membres"
