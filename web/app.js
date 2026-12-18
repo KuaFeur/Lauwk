@@ -1375,6 +1375,7 @@
       return;
     }
     send.disabled = true;
+    input.disabled = true;
     try {
       if (!(await client.hasGroup(conversation.id))) {
         throw new Error("Cette conversation n’est pas encore prête sur cet appareil.");
