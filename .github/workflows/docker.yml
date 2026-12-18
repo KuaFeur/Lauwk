@@ -275,10 +275,10 @@ jobs:
             if [ "$index" = "1" ]; then sync_oldest_id="$sync_id"; fi
             sync_latest_id="$sync_id"
           done
-          curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$conversation/messages?sync=1" --header "$auth2" > "$RUNNER_TEMP/mls-sync-page-1.json"
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$conversation/messages?sync=true" --header "$auth2" > "$RUNNER_TEMP/mls-sync-page-1.json"
           jq -e --arg newest "$sync_latest_id" --arg oldest "$sync_oldest_id" --arg app "$message2" 'length == 50 and any(.[]; .id == $newest) and all(.[]; .id != $oldest and .id != $app)' "$RUNNER_TEMP/mls-sync-page-1.json"
           sync_cursor="$(jq -r '.[0].id' "$RUNNER_TEMP/mls-sync-page-1.json")"
-          curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$conversation/messages?sync=1&before=$sync_cursor" --header "$auth2" > "$RUNNER_TEMP/mls-sync-page-2.json"
+          curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$conversation/messages?sync=true&before=$sync_cursor" --header "$auth2" > "$RUNNER_TEMP/mls-sync-page-2.json"
           jq -e --arg oldest "$sync_oldest_id" 'length == 1 and .[0].id == $oldest' "$RUNNER_TEMP/mls-sync-page-2.json"
           reaction_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
           payload="$(jq -cn --arg id "$reaction_id" --arg device "$device2" --arg envelope "$envelope" '{id:$id,device_id:$device,envelope:$envelope}')"
