@@ -717,7 +717,7 @@ async fn get_member_avatar(
         (Some(mime), Some(data)) => (mime, data),
         _ => return Err(ApiError::new(StatusCode::NOT_FOUND, "Photo de profil introuvable.")),
     };
-    let mut response = (StatusCode::OK, [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=300".to_owned())], axum::body::Body::from(data)).into_response();
+    let mut response = (StatusCode::OK, [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-store".to_owned())], axum::body::Body::from(data)).into_response();
     response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     Ok(response)
 }
