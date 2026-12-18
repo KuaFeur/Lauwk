@@ -1081,7 +1081,7 @@ async fn list_messages(State(state): State<MessagingState>, Path(conversation_id
                         AND pm.recipient_device_id=$3
                     )
                   )
-              AND pm.deleted_at IS NULL
+              AND (NOT $4::boolean OR pm.deleted_at IS NULL)
             ORDER BY pm.created_at DESC,pm.id DESC
             LIMIT $5
         ),
