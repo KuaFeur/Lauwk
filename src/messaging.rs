@@ -809,10 +809,11 @@ async fn update_conversation_metadata(State(state): State<MessagingState>, Path(
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_member(&state, user_id, conversation_id).await?;
     require_device(&state, user_id, device_id, &headers).await?;
-    let role: String = sqlx::query_scalar("SELECT cm.role FROM conversation_members cm JOIN conversations c ON c.id=cm.conversation_id WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND cm.left_at IS NULL AND c.kind='group'")
-        .bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
-    if role != "owner" {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire peut modifier les métadonnées du groupe."));
+    let is_group_owner: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id WHERE c.id=$1 AND c.kind='group' AND cm.user_id=$2 AND cm.role='owner' AND cm.left_at IS NULL)"
+    ).bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
+    if !is_group_owner {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire du groupe peut modifier ses métadonnées."));
     }
     let envelope = decode_envelope(&input.envelope, 4096)?;
     if envelope_kind(&envelope) != Some(ENVELOPE_METADATA) {
