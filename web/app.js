@@ -30,7 +30,8 @@
   let messagePollTimer = null;
   let conversationPollTimer = null;
   let refreshingConversations = false;
-  const loadingMessageConversations = new Set();
+  let loadingMessages = false;
+  let queuedMessageConversation = null;
   let replyTarget = null;
   let reactionsByMessage = new Map();
   const joinedDeviceConversations = new Set();
@@ -837,8 +838,12 @@
   }
 
   async function loadConversationMessages(conversation) {
-    if (!cryptoClient || !conversation || loadingMessageConversations.has(conversation.id)) return;
-    loadingMessageConversations.add(conversation.id);
+    if (!cryptoClient || !conversation) return;
+    if (loadingMessages) {
+      if (selectedConversation?.id !== conversation.id) queuedMessageConversation = conversation;
+      return;
+    }
+    loadingMessages = true;
     const input = $("#message-input");
     const send = $("#composer-send");
     input.disabled = true;
@@ -957,7 +962,12 @@
         $("#attach-button").disabled = true;
       }
     } finally {
-      loadingMessageConversations.delete(conversation.id);
+      loadingMessages = false;
+      const queued = queuedMessageConversation;
+      queuedMessageConversation = null;
+      if (queued && selectedConversation?.id === queued.id) {
+        void loadConversationMessages(queued);
+      }
     }
   }
 
