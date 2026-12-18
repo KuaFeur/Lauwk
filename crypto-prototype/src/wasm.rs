@@ -1,5 +1,5 @@
 use openmls::prelude::{
-    tls_codec::{DeserializeBytes, Serialize, VLBytes},
+    tls_codec::{DeserializeBytes, Serialize},
     BasicCredential, Ciphersuite, CredentialType, CredentialWithKey, Extensions, GroupId, KeyPackage,
     KeyPackageIn, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn,
     MlsMessageIn, ProcessedMessageContent, ProcessedWelcome, ProtocolVersion,
