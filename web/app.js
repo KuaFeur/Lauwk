@@ -1389,7 +1389,12 @@
     $("#message-input").value = conversationDrafts.get(conversation.id) || "";
     replyTarget = null;
     $("#reply-preview").hidden = true;
-    $("#crypto-status").hidden = true;
+    $("#message-list").replaceChildren();
+    $("#crypto-status").hidden = false;
+    $("#crypto-status").textContent = "Chargement de la conversation…";
+    $("#message-input").disabled = true;
+    $("#composer-send").disabled = true;
+    $("#attach-button").disabled = true;
     $("#chat-title").textContent = conversationTitle(conversation);
     $("#chat-subtitle").textContent = conversation.kind === "group"
       ? (conversation.members?.length || 0) + " membres"
