@@ -670,8 +670,12 @@
             joinedDeviceConversations.add(conversation.id);
             try { await refreshDeviceKeyPackage(true); }
             catch (refreshError) {
-              $("#crypto-status").hidden = false;
-              $("#crypto-status").textContent = "Conversation sécurisée, mais le renouvellement des clés a échoué : " + readableError(refreshError);
+              if (selectedConversation?.id === conversation.id) {
+                $("#crypto-status").hidden = false;
+                $("#crypto-status").textContent = "Conversation sécurisée, mais le renouvellement des clés a échoué : " + readableError(refreshError);
+              } else {
+                console.error("Renouvellement de clés impossible pour " + conversation.id, refreshError);
+              }
             }
           } catch (error) {
             let detail = readableError(error);
@@ -688,8 +692,12 @@
               detail += " · Sauvegarde de l’état impossible : " + readableError(persistError);
             }
             conversationCryptoErrors.set(conversation.id, detail);
-            $("#crypto-status").hidden = false;
-            $("#crypto-status").textContent = "Impossible de sécuriser cette conversation : " + detail;
+            if (selectedConversation?.id === conversation.id) {
+              $("#crypto-status").hidden = false;
+              $("#crypto-status").textContent = "Impossible de sécuriser cette conversation : " + detail;
+            } else {
+              console.error("Impossible de sécuriser la conversation " + conversation.id + " :", detail);
+            }
           }
         } else {
           await cryptoClient.markProcessed(conversation.id, key);
