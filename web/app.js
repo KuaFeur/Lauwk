@@ -39,6 +39,10 @@
   const conversationCryptoErrors = new Map();
   const deviceSyncAt = new Map();
   const KEY_PACKAGE_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  const MLS_SYNC_PAGE_SIZE = 50;
+  const MLS_SYNC_MAX_PAGES = 200;
+  const MLS_SYNC_REFRESH_INTERVAL_MS = 30_000;
+  const mlsHistorySyncAt = new Map();
   let keyPackageRefreshAt = 0;
   let keyPackageRefreshPromise = null;
 
@@ -516,17 +520,61 @@
     }
   }
 
+  async function loadMlsSyncMessages(conversationId, force = false) {
+    const lastSync = mlsHistorySyncAt.get(conversationId) || 0;
+    if (!force && Date.now() - lastSync < MLS_SYNC_REFRESH_INTERVAL_MS) return [];
+
+    const collected = [];
+    let before = null;
+    for (let page = 0; page <= MLS_SYNC_MAX_PAGES; page++) {
+      const cursor = before ? "&before=" + encodeURIComponent(before) : "";
+      const batch = await request(
+        "/api/conversations/" + encodeURIComponent(conversationId) + "/messages?sync=1" + cursor
+      );
+      if (!Array.isArray(batch)) throw new Error("Réponse de synchronisation MLS invalide.");
+      collected.push(...batch);
+      if (batch.length < MLS_SYNC_PAGE_SIZE) {
+        mlsHistorySyncAt.set(conversationId, Date.now());
+        return collected;
+      }
+      const oldest = batch[0]?.id;
+      if (!oldest || oldest === before) {
+        throw new Error("Le curseur de synchronisation MLS n’avance plus.");
+      }
+      before = oldest;
+    }
+    throw new Error("L’historique de changements MLS dépasse la limite de synchronisation.");
+  }
+
+  function mergeConversationMessages(...batches) {
+    const byId = new Map();
+    for (const batch of batches) {
+      for (const message of batch || []) {
+        const previous = byId.get(message.id);
+        byId.set(message.id, previous ? { ...previous, ...message } : message);
+      }
+    }
+    return [...byId.values()].sort((a, b) => {
+      const difference = new Date(a.created_at) - new Date(b.created_at);
+      return difference || String(a.id).localeCompare(String(b.id));
+    });
+  }
+
   async function ensurePrivateConversationReady(conversation) {
-    let messages = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
+    const [messages, syncMessages] = await Promise.all([
+      request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages"),
+      loadMlsSyncMessages(conversation.id),
+    ]);
     let hasGroup = await cryptoClient.hasGroup(conversation.id);
-    if (!hasGroup && messages.length) {
+    const messagesForCrypto = mergeConversationMessages(messages, syncMessages);
+    if (!hasGroup && messagesForCrypto.length) {
       await processConversationEvents(
         conversation,
-        messages.map(message => ({ ...message, eventType: "message" }))
+        messagesForCrypto.map(message => ({ ...message, eventType: "message" }))
       );
       hasGroup = await cryptoClient.hasGroup(conversation.id);
     }
-    if (!hasGroup && messages.length === 0) {
+    if (!hasGroup && messagesForCrypto.length === 0) {
       const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
       if (ownMembership?.role === "owner") {
         await bootstrapConversationGroup(conversation);
@@ -866,14 +914,18 @@
     input.disabled = true;
     send.disabled = true;
     try {
-      let [messages, reactions] = await Promise.all([
+      let [messages, reactions, syncMessages] = await Promise.all([
         request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages"),
         request("/api/conversations/" + encodeURIComponent(conversation.id) + "/reactions"),
+        loadMlsSyncMessages(conversation.id),
       ]);
       let events = [
-        ...messages.map(message => ({ ...message, eventType: "message" })),
+        ...mergeConversationMessages(messages, syncMessages).map(message => ({ ...message, eventType: "message" })),
         ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
-      ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      ].sort((a, b) => {
+        const difference = new Date(a.created_at) - new Date(b.created_at);
+        return difference || String(a.id).localeCompare(String(b.id));
+      });
       let hasGroup = await processConversationEvents(conversation, events);
       const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
       if (!hasGroup && ownMembership?.role !== "owner") {
@@ -916,14 +968,18 @@
         if (await invitePendingDevices(conversation)) shouldReload = true;
       }
       if (shouldReload) {
-        [messages, reactions] = await Promise.all([
+        [messages, reactions, syncMessages] = await Promise.all([
           request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages"),
           request("/api/conversations/" + encodeURIComponent(conversation.id) + "/reactions"),
+          loadMlsSyncMessages(conversation.id, true),
         ]);
         events = [
-          ...messages.map(message => ({ ...message, eventType: "message" })),
+          ...mergeConversationMessages(messages, syncMessages).map(message => ({ ...message, eventType: "message" })),
           ...reactions.map(reaction => ({ ...reaction, eventType: "reaction" })),
-        ].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+        ].sort((a, b) => {
+          const difference = new Date(a.created_at) - new Date(b.created_at);
+          return difference || String(a.id).localeCompare(String(b.id));
+        });
         hasGroup = await processConversationEvents(conversation, events);
       }
       // An initialized MLS group is ready even before its first message exists.
