@@ -411,7 +411,7 @@
       // Retry pending MLS device invitations for direct conversations and groups.
       // Direct chats must also retry when the other participant registers their device later.
       for (const conversation of conversations) {
-        if (!cryptoClient.hasGroup(conversation.id)) continue;
+        if (!(await cryptoClient.hasGroup(conversation.id))) continue;
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser?.id);
         if (ownMembership?.role !== "owner") continue;
         try {
@@ -501,19 +501,19 @@
 
   async function ensurePrivateConversationReady(conversation) {
     let messages = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/messages");
-    let hasGroup = cryptoClient.hasGroup(conversation.id);
+    let hasGroup = await cryptoClient.hasGroup(conversation.id);
     if (!hasGroup && messages.length) {
       await processConversationEvents(
         conversation,
         messages.map(message => ({ ...message, eventType: "message" }))
       );
-      hasGroup = cryptoClient.hasGroup(conversation.id);
+      hasGroup = await cryptoClient.hasGroup(conversation.id);
     }
     if (!hasGroup && messages.length === 0) {
       const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser.id);
       if (ownMembership?.role === "owner") {
         await bootstrapConversationGroup(conversation);
-        hasGroup = cryptoClient.hasGroup(conversation.id);
+        hasGroup = await cryptoClient.hasGroup(conversation.id);
       }
     }
     if (!hasGroup) {
@@ -530,7 +530,7 @@
 
   async function bootstrapConversationGroup(conversation) {
     const client = cryptoClient;
-    if (!client.hasGroup(conversation.id)) {
+    if (!(await client.hasGroup(conversation.id))) {
       await client.createGroup(conversation.id);
     }
     if (!joinedDeviceConversations.has(conversation.id)) {
@@ -543,7 +543,7 @@
   }
 
   async function processConversationEvents(conversation, events) {
-    let hasGroup = cryptoClient.hasGroup(conversation.id);
+    let hasGroup = await cryptoClient.hasGroup(conversation.id);
     for (const event of events) {
       if (event.eventType === "reaction") {
         const key = event.id + ":reaction";
@@ -648,7 +648,7 @@
         await cryptoClient.markProcessed(conversation.id, key);
       }
     }
-    return hasGroup || cryptoClient.hasGroup(conversation.id);
+    return hasGroup || await cryptoClient.hasGroup(conversation.id);
   }
 
   function renderMessageList(conversation, messages) {
@@ -1085,7 +1085,7 @@
     let uploadId = null;
     let messageSent = false;
     try {
-      if (!client.hasGroup(conversation.id)) throw new Error("Cette conversation n’est pas encore prête sur cet appareil.");
+      if (!(await client.hasGroup(conversation.id))) throw new Error("Cette conversation n’est pas encore prête sur cet appareil.");
       const config = await request("/api/attachments/config");
       if (!file.size || file.size > config.max_file_bytes) {
         throw new Error("Le fichier doit peser au maximum 500 Mo.");
@@ -1181,8 +1181,8 @@
       $("#crypto-status").hidden = false;
       $("#crypto-status").textContent = "Transfert impossible : " + readableError(error);
     } finally {
-      attachButton.disabled = !cryptoClient || !selectedConversation || !client.hasGroup(conversation.id);
-      sendButton.disabled = !cryptoClient || !selectedConversation || !client.hasGroup(conversation.id);
+      attachButton.disabled = !cryptoClient || !selectedConversation || !(await client.hasGroup(conversation.id));
+      sendButton.disabled = !cryptoClient || !selectedConversation || !(await client.hasGroup(conversation.id));
       $("#attachment-input").value = "";
     }
   }
