@@ -39,6 +39,7 @@
   const joinedDeviceConversations = new Set();
   const conversationCryptoErrors = new Map();
   const deviceSyncAt = new Map();
+  const deviceSyncPromises = new Map();
   const KEY_PACKAGE_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
   const MLS_SYNC_PAGE_SIZE = 50;
   const MLS_SYNC_MAX_PAGES = 200;
@@ -482,47 +483,63 @@
   }
 
   async function invitePendingDevices(conversation) {
-    const client = cryptoClient;
-    const lastSync = deviceSyncAt.get(conversation.id) || 0;
+    const conversationId = conversation.id;
+    const activeSync = deviceSyncPromises.get(conversationId);
+    if (activeSync) return activeSync;
+
+    const lastSync = deviceSyncAt.get(conversationId) || 0;
     if (Date.now() - lastSync < 5_000) return false;
-    deviceSyncAt.set(conversation.id, Date.now());
-    let claimed = false;
-    let invited = false;
-    try {
-      const targets = await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/device-joins/claim", {
-        method: "POST", body: JSON.stringify({}),
-      });
-      claimed = true;
-      for (const target of targets) {
-        const keyPackage = client.decodeBundle(target.bundle);
-        const expectedIdentity = new TextEncoder().encode(target.user_id + ":" + target.device_id);
-        const { commit, welcome } = await client.addMember(conversation.id, keyPackage, expectedIdentity);
-        await sendProtocolEnvelope(conversation.id, "commit", commit);
-        await client.mergePendingCommit(conversation.id);
-        await sendProtocolEnvelope(conversation.id, "welcome", welcome, target.device_id);
-        invited = true;
-      }
-      if (invited && conversation.kind === "group" && conversation.name) {
-        const metadataId = crypto.randomUUID();
-        const encryptedName = await client.encryptMessage(conversation.id, new TextEncoder().encode(conversation.name), metadataId);
-        const metadataEnvelope = client.wrapEnvelope("metadata", encryptedName);
-        await sendProtocolEnvelope(conversation.id, "metadata", encryptedName, null, metadataId);
-        await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/metadata", {
-          method: "PATCH",
-          body: JSON.stringify({ envelope: client.encodeEnvelope(metadataEnvelope) }),
+    deviceSyncAt.set(conversationId, Date.now());
+
+    const syncPromise = (async () => {
+      const client = cryptoClient;
+      let claimed = false;
+      let invited = false;
+      try {
+        const targets = await request("/api/conversations/" + encodeURIComponent(conversationId) + "/device-joins/claim", {
+          method: "POST", body: JSON.stringify({}),
         });
-      }
-      return invited;
-    } catch (error) {
-      if (error.status === 409) return false;
-      throw error;
-    } finally {
-      if (claimed) {
-        try {
-          await request("/api/conversations/" + encodeURIComponent(conversation.id) + "/device-joins/claim", {
-            method: "DELETE", body: JSON.stringify({}),
+        claimed = true;
+        for (const target of targets) {
+          const keyPackage = client.decodeBundle(target.bundle);
+          const expectedIdentity = new TextEncoder().encode(target.user_id + ":" + target.device_id);
+          const { commit, welcome } = await client.addMember(conversationId, keyPackage, expectedIdentity);
+          await sendProtocolEnvelope(conversationId, "commit", commit);
+          await client.mergePendingCommit(conversationId);
+          await sendProtocolEnvelope(conversationId, "welcome", welcome, target.device_id);
+          invited = true;
+        }
+        if (invited && conversation.kind === "group" && conversation.name) {
+          const metadataId = crypto.randomUUID();
+          const encryptedName = await client.encryptMessage(conversationId, new TextEncoder().encode(conversation.name), metadataId);
+          const metadataEnvelope = client.wrapEnvelope("metadata", encryptedName);
+          await sendProtocolEnvelope(conversationId, "metadata", encryptedName, null, metadataId);
+          await request("/api/conversations/" + encodeURIComponent(conversationId) + "/metadata", {
+            method: "PATCH",
+            body: JSON.stringify({ envelope: client.encodeEnvelope(metadataEnvelope) }),
           });
-        } catch {}
+        }
+        return invited;
+      } catch (error) {
+        if (error.status === 409) return false;
+        throw error;
+      } finally {
+        if (claimed) {
+          try {
+            await request("/api/conversations/" + encodeURIComponent(conversationId) + "/device-joins/claim", {
+              method: "DELETE", body: JSON.stringify({}),
+            });
+          } catch {}
+        }
+      }
+    })();
+
+    deviceSyncPromises.set(conversationId, syncPromise);
+    try {
+      return await syncPromise;
+    } finally {
+      if (deviceSyncPromises.get(conversationId) === syncPromise) {
+        deviceSyncPromises.delete(conversationId);
       }
     }
   }
