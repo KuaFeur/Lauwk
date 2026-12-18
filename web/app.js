@@ -55,6 +55,12 @@
     }
   }
 
+  function readableError(error, fallback = "Une erreur inattendue est survenue.") {
+    if (typeof error === "string" && error.trim()) return error.trim();
+    if (error && typeof error.message === "string" && error.message.trim()) return error.message.trim();
+    return fallback;
+  }
+
   async function request(path, options = {}) {
     const response = await fetch(path, {
       credentials: "same-origin",
@@ -908,7 +914,10 @@
       $("#attach-button").disabled = !groupReady;
     } catch (error) {
       $("#crypto-status").hidden = false;
-      $("#crypto-status").textContent = "Impossible de charger cette conversation : " + error.message;
+      $("#crypto-status").textContent = "Impossible de charger cette conversation : " + readableError(error, "La synchronisation sécurisée a échoué. Réessayez dans un instant.");
+      input.disabled = true;
+      send.disabled = true;
+      $("#attach-button").disabled = true;
     } finally {
       loadingMessages = false;
     }
