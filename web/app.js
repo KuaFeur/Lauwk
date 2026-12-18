@@ -34,6 +34,7 @@
   let loadingMessages = false;
   let loadingConversationId = null;
   let queuedMessageConversation = null;
+  let renderedMessageSnapshot = new Map();
   let replyTarget = null;
   let reactionsByMessage = new Map();
   const joinedDeviceConversations = new Set();
@@ -752,6 +753,7 @@
 
   function renderMessageList(conversation, messages) {
     const list = $("#message-list");
+    const wasNearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 100;
     list.replaceChildren();
     for (const message of messages) {
       if (!message.deleted) {
@@ -941,7 +943,7 @@
       }
       list.append(item);
     }
-    list.scrollTop = list.scrollHeight;
+    if (wasNearBottom) list.scrollTop = list.scrollHeight;
   }
 
   async function loadConversationMessages(conversation) {
@@ -956,7 +958,6 @@
     loadingConversationId = conversation.id;
     const input = $("#message-input");
     const send = $("#composer-send");
-    input.disabled = true;
     send.disabled = true;
     try {
       let [messages, reactions, syncMessages] = await Promise.all([
@@ -1067,8 +1068,14 @@
         } catch {}
       }
       if (selectedConversation?.id !== conversation.id) return;
-      renderMessageList(conversation, messages);
-      input.disabled = !groupReady;
+      const snapshot = JSON.stringify({
+        messages: messages.map(message => [message.id, message.edited_at, message.deleted, message.localText, message.reply_to_message_id]),
+        reactions: reactions.map(reaction => [reaction.id, reaction.message_id, reaction.created_at, reaction.deleted_at]),
+      });
+      if (renderedMessageSnapshot.get(conversation.id) !== snapshot) {
+        renderMessageList(conversation, messages);
+        renderedMessageSnapshot.set(conversation.id, snapshot);
+      }
       send.disabled = !groupReady;
       $("#attach-button").disabled = !groupReady;
     } catch (error) {
@@ -1076,7 +1083,6 @@
       if (selectedConversation?.id === conversation.id) {
         $("#crypto-status").hidden = false;
         $("#crypto-status").textContent = "Impossible de charger cette conversation : " + readableError(error, "La synchronisation sécurisée a échoué. Réessayez dans un instant.");
-        input.disabled = true;
         send.disabled = true;
         $("#attach-button").disabled = true;
       }
@@ -1407,7 +1413,6 @@
       return;
     }
     send.disabled = true;
-    input.disabled = true;
     try {
       if (!(await client.hasGroup(conversation.id))) {
         throw new Error("Cette conversation n’est pas encore prête sur cet appareil.");
@@ -1451,9 +1456,7 @@
           try { groupReady = await client.hasGroup(conversation.id); } catch {}
         }
         send.disabled = !groupReady;
-        input.disabled = !groupReady;
         $("#attach-button").disabled = !groupReady;
-        input.focus();
       }
     }
   }
@@ -1531,6 +1534,7 @@
     replyTarget = null;
     $("#reply-preview").hidden = true;
     $("#message-list").replaceChildren();
+    renderedMessageSnapshot.delete(conversation.id);
     $("#crypto-status").hidden = false;
     $("#crypto-status").textContent = "Chargement de la conversation…";
     $("#message-input").disabled = true;
