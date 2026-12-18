@@ -321,7 +321,14 @@
       button.dataset.conversationId = conversation.id;
       const avatar = document.createElement("span");
       avatar.className = "conversation-avatar";
+      const peer = conversation.kind === "direct"
+        ? (conversation.members || []).find(member => member.user_id !== currentUser?.id)
+        : null;
       avatar.textContent = initials(conversationTitle(conversation));
+      if (peer?.avatar_url) {
+        avatar.textContent = "";
+        avatar.style.backgroundImage = "url('" + peer.avatar_url + "')";
+      }
       const body = document.createElement("span");
       body.className = "conversation-item-body";
       const name = document.createElement("strong");
@@ -1297,7 +1304,12 @@
     $("#chat-subtitle").textContent = conversation.kind === "group"
       ? (conversation.members?.length || 0) + " membres"
       : "Conversation privée";
+    const peer = conversation.kind === "direct"
+      ? (conversation.members || []).find(member => member.user_id !== currentUser?.id)
+      : null;
     $("#chat-avatar").textContent = initials(conversationTitle(conversation));
+    $("#chat-avatar").style.backgroundImage = peer?.avatar_url ? "url('" + peer.avatar_url + "')" : "";
+    if (peer?.avatar_url) $("#chat-avatar").textContent = "";
     $("#chat-header").hidden = false;
     $("#chat-empty").hidden = true;
     $("#message-area").hidden = false;
