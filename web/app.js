@@ -470,7 +470,13 @@
         recipient_device_id: recipientDeviceId,
       }),
     });
-    await client.markProcessed(conversationId, messageVersionKey(result));
+    try {
+      await client.markProcessed(conversationId, messageVersionKey(result));
+    } catch (stateError) {
+      // The server accepted this protocol event; do not treat a local acknowledgement
+      // failure as a failed delivery or leave an accepted MLS commit unmerged.
+      console.error("Événement MLS envoyé, accusé local non enregistré.", stateError);
+    }
     return result;
   }
 
@@ -1335,7 +1341,7 @@
       }, key, ciphertext);
       chunks.push(plaintext);
       total += plaintext.byteLength;
-      if (selectedConversation?.id === attachmentMetadata.conversation_id) {
+      if (selectedConversation?.id === metadata.conversation_id) {
         $("#crypto-status").hidden = false;
         $("#crypto-status").textContent = "Déchiffrement du fichier : " + Math.round((index + 1) / metadata.chunk_count * 100) + "%";
       }
@@ -1350,7 +1356,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    if (selectedConversation?.id === attachmentMetadata.conversation_id) $("#crypto-status").hidden = true;
+    if (selectedConversation?.id === metadata.conversation_id) $("#crypto-status").hidden = true;
   }
 
   async function sendChatMessage() {
