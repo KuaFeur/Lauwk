@@ -944,6 +944,7 @@
           }
         } catch {}
       }
+      if (selectedConversation?.id !== conversation.id) return;
       renderMessageList(conversation, messages);
       input.disabled = !groupReady;
       send.disabled = !groupReady;
