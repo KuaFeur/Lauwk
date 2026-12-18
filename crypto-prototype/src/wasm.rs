@@ -147,9 +147,11 @@ impl LauwkCryptoState {
         if credential.credential_type() != CredentialType::Basic {
             return Err(JsValue::from_str("Only BasicCredential identities are accepted"));
         }
-        let basic_identity = VLBytes::tls_deserialize_exact_bytes(credential.serialized_content())
-            .map_err(|error| JsValue::from_str(&format!("invalid BasicCredential identity: {error:?}")))?;
-        if basic_identity.as_slice() != expected_identity.as_slice() {
+        // BasicCredential::new stores the identity as raw credential bytes.
+        // Do not parse it as a TLS VLBytes wrapper: that interprets the first
+        // identity byte as a length prefix and corrupts the expected length.
+        let basic_identity = credential.serialized_content();
+        if basic_identity != expected_identity.as_slice() {
             return Err(JsValue::from_str("KeyPackage identity does not match the account and device being invited"));
         }
         let signer = self.signer()?;
@@ -182,8 +184,8 @@ impl LauwkCryptoState {
             if member.index == own_index || member.credential.credential_type() != CredentialType::Basic {
                 return None;
             }
-            let identity = VLBytes::tls_deserialize_exact_bytes(member.credential.serialized_content()).ok()?;
-            (identity.as_slice() == expected_identity.as_slice()).then_some(member.index)
+            let identity = member.credential.serialized_content();
+            (identity == expected_identity.as_slice()).then_some(member.index)
         }).ok_or_else(|| JsValue::from_str("MLS member identity was not found in this group"))?;
         let signer = self.signer()?;
         let (commit, _welcome, _group_info) = group.remove_members(&self.provider, &signer, &[target_index])
