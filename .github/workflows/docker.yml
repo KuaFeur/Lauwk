@@ -51,16 +51,15 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag
             type=sha,prefix=sha-
-      - name: Build and push
+      - name: Build image for smoke testing
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          push: false
+          load: true
           platforms: linux/amd64
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: lauwk-smoke:ci
           labels: ${{ steps.meta.outputs.labels }}
-      - name: Pull published image for smoke testing
-        run: docker pull ghcr.io/kuafeur/lauwk:latest
       - name: Start the bundled runtime
         run: |
           mkdir -p "$RUNNER_TEMP/lauwk-data"
@@ -68,7 +67,7 @@ jobs:
           docker run -d --name lauwk-smoke \
             -p 127.0.0.1:6410:6410 \
             -v "$RUNNER_TEMP/lauwk-data:/home/container/.lauwk" \
-            ghcr.io/kuafeur/lauwk:latest
+            lauwk-smoke:ci
       - name: Verify the application and embedded services
         run: |
           for attempt in $(seq 1 90); do
@@ -300,6 +299,14 @@ jobs:
           test "$status" = "204"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/conversations --header "$auth1")"
           test "$status" = "401"
+      - name: Publish image after all smoke tests pass
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
       - name: Remove smoke-test container
         if: always()
         run: docker rm -f lauwk-smoke || true
