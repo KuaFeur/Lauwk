@@ -919,7 +919,9 @@
   async function loadConversationMessages(conversation) {
     if (!cryptoClient || !conversation || selectedConversation?.id !== conversation.id) return;
     if (loadingMessages) {
-      if (selectedConversation?.id !== conversation.id) queuedMessageConversation = conversation;
+      // The active conversation was checked above; always queue it so a switch
+      // during another conversation's request cannot leave the new chat unloaded.
+      queuedMessageConversation = conversation;
       return;
     }
     loadingMessages = true;
