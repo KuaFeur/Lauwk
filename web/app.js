@@ -425,6 +425,9 @@
       // Retry pending MLS device invitations for direct conversations and groups.
       // Direct chats must also retry when the other participant registers their device later.
       for (const conversation of conversations) {
+        // The active chat is synchronized by loadConversationMessages, which keeps
+        // its composer disabled while processing MLS events and invitations.
+        if (selectedConversation?.id === conversation.id) continue;
         if (!(await cryptoClient.hasGroup(conversation.id))) continue;
         const ownMembership = (conversation.members || []).find(member => member.user_id === currentUser?.id);
         if (ownMembership?.role !== "owner") continue;
