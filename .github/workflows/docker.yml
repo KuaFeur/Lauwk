@@ -89,6 +89,10 @@ jobs:
           grep -qi '^cache-control: no-store' "$RUNNER_TEMP/app-js.headers"
           curl --fail --silent --show-error --dump-header "$RUNNER_TEMP/app-css.headers" --output /dev/null http://127.0.0.1:6410/assets/app.css
           grep -qi '^cache-control: no-store' "$RUNNER_TEMP/app-css.headers"
+          curl --fail --silent --show-error http://127.0.0.1:6410/app | grep -Fq 'app.js?v=20261218-audit-2'
+          curl --fail --silent --show-error http://127.0.0.1:6410/assets/app.css | grep -Fq '.message-area{flex:1;min-height:0;display:flex;flex-direction:column;'
+          curl --fail --silent --show-error http://127.0.0.1:6410/assets/app.js | grep -Fq 'function renderConversationAvatar'
+          curl --fail --silent --show-error http://127.0.0.1:6410/assets/app.js | grep -Fq 'function readableError'
           docker exec lauwk-smoke /usr/lib/postgresql/19/bin/postgres --version | grep -q '19'
           docker exec lauwk-smoke redis-server --version | grep -q 'v=8.12.2'
           docker exec lauwk-smoke redis-cli -h 127.0.0.1 ping | grep -q PONG
