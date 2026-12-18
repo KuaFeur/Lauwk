@@ -320,7 +320,7 @@ jobs:
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request DELETE "http://127.0.0.1:6410/api/messages/$message1" --header "Origin: $origin" --header "$auth1")"
           test "$status" = "204"
           curl --fail --silent --show-error "http://127.0.0.1:6410/api/conversations/$conversation/messages?before=$message2" --header "$auth2" | jq -e --arg id "$message1" 'any(.[]; .id == $id and .deleted == true)'
-          group_name="$(printf 'encrypted-group-name' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+          group_name="$(printf 'LWK1\004encrypted-group-name' | base64 -w0 | tr '+/' '-_' | tr -d '=')"
           payload="$(jq -cn --arg name "$group_name" --arg device "$device_id" --arg peer "$user2" '{name_envelope:$name,device_id:$device,members:[$peer]}')"
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/group.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/group --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
