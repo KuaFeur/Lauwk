@@ -32,6 +32,7 @@
   let conversationPollTimer = null;
   let refreshingConversations = false;
   let loadingMessages = false;
+  let loadingConversationId = null;
   let queuedMessageConversation = null;
   let replyTarget = null;
   let reactionsByMessage = new Map();
@@ -708,8 +709,10 @@
           if (envelope.kind === "metadata" && plaintext.length) {
             const metadata = new TextDecoder().decode(plaintext);
             if (metadata.length <= 128) {
-              $("#chat-title").textContent = metadata;
               conversation.name = metadata;
+              if (selectedConversation?.id === conversation.id) {
+                $("#chat-title").textContent = metadata;
+              }
               try { await cryptoClient.saveLocalMessage("group-name:" + conversation.id, metadata); } catch {}
               renderConversationList();
             }
@@ -919,12 +922,13 @@
   async function loadConversationMessages(conversation) {
     if (!cryptoClient || !conversation || selectedConversation?.id !== conversation.id) return;
     if (loadingMessages) {
-      // The active conversation was checked above; always queue it so a switch
-      // during another conversation's request cannot leave the new chat unloaded.
-      queuedMessageConversation = conversation;
+      // Queue only a different conversation. Re-polling the currently loading
+      // chat should not create an endless chain of back-to-back requests.
+      if (loadingConversationId !== conversation.id) queuedMessageConversation = conversation;
       return;
     }
     loadingMessages = true;
+    loadingConversationId = conversation.id;
     const input = $("#message-input");
     const send = $("#composer-send");
     input.disabled = true;
@@ -1053,6 +1057,7 @@
       }
     } finally {
       loadingMessages = false;
+      loadingConversationId = null;
       const queued = queuedMessageConversation;
       queuedMessageConversation = null;
       if (queued && selectedConversation?.id === queued.id) {
