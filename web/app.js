@@ -30,6 +30,7 @@
   let incomingCallTimer = null;
   let messagePollTimer = null;
   let conversationPollTimer = null;
+  let liveEventSource = null;
   let refreshingConversations = false;
   let loadingMessages = false;
   let loadingConversationId = null;
@@ -226,8 +227,7 @@
     }
     if (incomingCallTimer) clearInterval(incomingCallTimer);
     incomingCallTimer = setInterval(pollIncomingCalls, 2500);
-    if (conversationPollTimer) clearInterval(conversationPollTimer);
-    conversationPollTimer = setInterval(refreshConversationList, 5000);
+    connectLiveEvents();
   }
 
   async function submitAuth(form, path) {
@@ -403,6 +403,25 @@
           "Impossible de charger vos discussions sur cet appareil. " + readableError(error);
       }
     }
+  }
+
+  function connectLiveEvents() {
+    if (liveEventSource) liveEventSource.close();
+    liveEventSource = new EventSource("/api/events");
+    const handleConversationEvent = event => {
+      let payload;
+      try { payload = JSON.parse(event.data); } catch { return; }
+      void refreshConversationList();
+      if (selectedConversation?.id === payload.conversation_id) {
+        void loadConversationMessages(selectedConversation);
+      }
+    };
+    liveEventSource.addEventListener("message", handleConversationEvent);
+    liveEventSource.addEventListener("reaction", handleConversationEvent);
+    liveEventSource.addEventListener("conversation", handleConversationEvent);
+    liveEventSource.onerror = () => {
+      // EventSource reconnects automatically; keep the UI and composer untouched.
+    };
   }
 
   async function refreshConversationList() {
@@ -1557,10 +1576,8 @@
       item.classList.toggle("selected", item.dataset.conversationId === conversation.id);
     });
     if (messagePollTimer) clearInterval(messagePollTimer);
+    messagePollTimer = null;
     loadConversationMessages(conversation);
-    messagePollTimer = setInterval(() => {
-      if (selectedConversation?.id === conversation.id) loadConversationMessages(selectedConversation);
-    }, 3500);
   }
 
   async function sendCallSignal(kind, payload) {
@@ -2052,6 +2069,8 @@
       messagePollTimer = null;
       if (conversationPollTimer) clearInterval(conversationPollTimer);
       conversationPollTimer = null;
+      if (liveEventSource) liveEventSource.close();
+      liveEventSource = null;
       if (incomingCallTimer) clearInterval(incomingCallTimer);
       incomingCallTimer = null;
       await teardownCall(true);
