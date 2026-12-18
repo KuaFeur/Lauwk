@@ -809,7 +809,7 @@ async fn update_conversation_metadata(State(state): State<MessagingState>, Path(
     let device_id = device_id.ok_or(ApiError::new(StatusCode::FORBIDDEN, "Enregistre cet appareil avant d'utiliser la messagerie."))?;
     require_member(&state, user_id, conversation_id).await?;
     require_device(&state, user_id, device_id, &headers).await?;
-    let role: String = sqlx::query_scalar("SELECT role FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL")
+    let role: String = sqlx::query_scalar("SELECT cm.role FROM conversation_members cm JOIN conversations c ON c.id=cm.conversation_id WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND cm.left_at IS NULL AND c.kind='group'")
         .bind(conversation_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if role != "owner" {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "Seul le propriétaire peut modifier les métadonnées du groupe."));
@@ -1174,9 +1174,12 @@ async fn send_message(State(state):State<MessagingState>,Path(conversation_id):P
         if !lock_valid { return Err(ApiError::new(StatusCode::CONFLICT, "Verrou d’invitation d’appareil absent ou expiré.")); }
     }
     if let Some(reply)=input.reply_to_message_id{
-        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages WHERE id=$1 AND conversation_id=$2 AND deleted_at IS NULL)")
+        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages WHERE id=$1 AND conversation_id=$2 AND deleted_at IS NULL AND substring(envelope from 1 for 5)=decode('4c574b3101','hex'))")
             .bind(reply).bind(conversation_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
         if !valid{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Message de réponse introuvable."));}
+    }
+    if kind != ENVELOPE_APPLICATION && (input.reply_to_message_id.is_some() || !input.attachment_ids.is_empty()) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Les événements MLS ne peuvent pas contenir de réponse ni de pièce jointe."));
     }
     if input.attachment_ids.len()>32{return Err(ApiError::new(StatusCode::BAD_REQUEST,"Trop de pièces jointes pour un message."));}
     let unique_attachments: HashSet<Uuid> = input.attachment_ids.iter().copied().collect();
@@ -1300,7 +1303,7 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
     if envelope_kind(&envelope) != Some(ENVELOPE_REACTION) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "Enveloppe de réaction invalide."));
     }
-    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND cm.user_id=$2 AND cm.left_at IS NULL)")
+    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id WHERE m.id=$1 AND m.deleted_at IS NULL AND substring(m.envelope from 1 for 5)=decode('4c574b3101','hex') AND cm.user_id=$2 AND cm.left_at IS NULL)")
         .bind(message_id).bind(user_id).fetch_one(&state.pool).await.map_err(|_|ApiError::internal())?;
     if !valid{return Err(ApiError::new(StatusCode::NOT_FOUND,"Message introuvable."));}
     let blocked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM encrypted_messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id<>$2 AND cm.left_at IS NULL JOIN user_blocks b ON (b.blocker_user_id=$2 AND b.blocked_user_id=cm.user_id) OR (b.blocked_user_id=$2 AND b.blocker_user_id=cm.user_id) WHERE m.id=$1)")
