@@ -406,7 +406,18 @@
       conversations = latest.map(item => ({ ...item, name: item.name || previousNames.get(item.id) }));
       if (selectedConversation) {
         const refreshed = conversations.find(item => item.id === selectedConversation.id);
-        if (refreshed) selectedConversation = refreshed;
+        if (refreshed) {
+          selectedConversation = refreshed;
+          const title = conversationTitle(refreshed);
+          $("#chat-title").textContent = title;
+          $("#chat-subtitle").textContent = refreshed.kind === "group"
+            ? (refreshed.members?.length || 0) + " membres"
+            : "Conversation privée";
+          const peer = refreshed.kind === "direct"
+            ? (refreshed.members || []).find(member => member.user_id !== currentUser?.id)
+            : null;
+          renderConversationAvatar($("#chat-avatar"), peer, title);
+        }
       }
       renderConversationList();
       // Retry pending MLS device invitations for direct conversations and groups.
@@ -1414,7 +1425,7 @@
     if (messagePollTimer) clearInterval(messagePollTimer);
     loadConversationMessages(conversation);
     messagePollTimer = setInterval(() => {
-      if (selectedConversation?.id === conversation.id) loadConversationMessages(conversation);
+      if (selectedConversation?.id === conversation.id) loadConversationMessages(selectedConversation);
     }, 3500);
   }
 
