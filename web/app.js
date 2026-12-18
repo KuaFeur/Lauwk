@@ -408,6 +408,15 @@
   function connectLiveEvents() {
     if (liveEventSource) liveEventSource.close();
     liveEventSource = new EventSource("/api/events");
+    let hasOpened = false;
+    liveEventSource.onopen = () => {
+      if (hasOpened) {
+        // Recover changes missed while Safari suspended the page or the network dropped.
+        void refreshConversationList();
+        if (selectedConversation) void loadConversationMessages(selectedConversation);
+      }
+      hasOpened = true;
+    };
     const handleConversationEvent = event => {
       let payload;
       try { payload = JSON.parse(event.data); } catch { return; }
