@@ -83,6 +83,12 @@ jobs:
           done
           test "$state" = "healthy"
           curl --fail http://127.0.0.1:6410/healthz
+          curl --fail --silent --show-error --dump-header "$RUNNER_TEMP/app.headers" --output /dev/null http://127.0.0.1:6410/app
+          grep -qi '^cache-control: no-store' "$RUNNER_TEMP/app.headers"
+          curl --fail --silent --show-error --dump-header "$RUNNER_TEMP/app-js.headers" --output /dev/null http://127.0.0.1:6410/assets/app.js
+          grep -qi '^cache-control: no-store' "$RUNNER_TEMP/app-js.headers"
+          curl --fail --silent --show-error --dump-header "$RUNNER_TEMP/app-css.headers" --output /dev/null http://127.0.0.1:6410/assets/app.css
+          grep -qi '^cache-control: no-store' "$RUNNER_TEMP/app-css.headers"
           docker exec lauwk-smoke /usr/lib/postgresql/19/bin/postgres --version | grep -q '19'
           docker exec lauwk-smoke redis-server --version | grep -q 'v=8.12.2'
           docker exec lauwk-smoke redis-cli -h 127.0.0.1 ping | grep -q PONG
@@ -219,7 +225,7 @@ jobs:
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/peer-avatar.png" --dump-header "$RUNNER_TEMP/peer-avatar.headers" --write-out '%{http_code}' "http://127.0.0.1:6410/api/users/$peer_user_id/avatar" --header "$auth1")"
           test "$status" = "200"
           grep -qi '^content-type: image/png' "$RUNNER_TEMP/peer-avatar.headers"
-          printf '\\211PNG\\r\\n\\032\\n' > "$RUNNER_TEMP/peer-avatar-signature.bin"
+          python3 -c 'import sys; sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n")' > "$RUNNER_TEMP/peer-avatar-signature.bin"
           head -c 8 "$RUNNER_TEMP/peer-avatar.png" > "$RUNNER_TEMP/peer-avatar-download-signature.bin"
           cmp "$RUNNER_TEMP/peer-avatar-signature.bin" "$RUNNER_TEMP/peer-avatar-download-signature.bin"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/users/$peer_user_id/avatar)"
