@@ -1372,11 +1372,13 @@ async fn add_reaction(State(state):State<MessagingState>,Path(message_id):Path<U
 async fn remove_reaction(State(state):State<MessagingState>,Path(reaction_id):Path<Uuid>,headers:HeaderMap)->Result<StatusCode,ApiError>{
     require_origin(&state,&headers)?;
     let user_id=current_user(&state,&headers).await?;
+    let conversation_id: Uuid = sqlx::query_scalar("SELECT m.conversation_id FROM message_reactions r JOIN encrypted_messages m ON m.id=r.message_id WHERE r.id=$1 AND r.actor_user_id=$2")
+        .bind(reaction_id).bind(user_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?
+        .ok_or(ApiError::new(StatusCode::NOT_FOUND,"Réaction introuvable."))?;
     let result=sqlx::query("DELETE FROM message_reactions WHERE id=$1 AND actor_user_id=$2")
         .bind(reaction_id).bind(user_id).execute(&state.pool).await.map_err(|_|ApiError::internal())?;
     if result.rows_affected()==0{return Err(ApiError::new(StatusCode::NOT_FOUND,"Réaction introuvable."));}
-    let conversation_id: Uuid = sqlx::query_scalar("SELECT conversation_id FROM encrypted_messages WHERE id=(SELECT message_id FROM message_reactions WHERE id=$1)").bind(reaction_id).fetch_optional(&state.pool).await.map_err(|_|ApiError::internal())?.unwrap_or_else(Uuid::nil);
-    if !conversation_id.is_nil() { publish_conversation_event(&state, conversation_id, "reaction").await; }
+    publish_conversation_event(&state, conversation_id, "reaction").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
