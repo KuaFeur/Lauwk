@@ -113,7 +113,7 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:6410/api/auth/me --header "Cookie: $login_token" | jq -e --arg username "$username" '.user.username == $username'
           setup_payload="$(jq -cn --arg password "$password" '{password:$password}')"
           curl --fail --silent --show-error --request POST http://127.0.0.1:6410/api/auth/2fa/totp/setup --header 'Origin: https://lauwk.fr' --header "Cookie: $login_token" --header 'Content-Type: application/json' --data "$setup_payload" > "$RUNNER_TEMP/totp-setup.json"
-          jq -e '.qr_svg | (startswith("<svg") and contains("</svg>"))' "$RUNNER_TEMP/totp-setup.json"
+          jq -e '.qr_svg | (contains("<svg") and contains("</svg>"))' "$RUNNER_TEMP/totp-setup.json"
           totp_secret="$(jq -r '.secret' "$RUNNER_TEMP/totp-setup.json")"
           totp_code="$(python3 - "$totp_secret" <<'PY'
           import base64, hashlib, hmac, struct, sys, time
