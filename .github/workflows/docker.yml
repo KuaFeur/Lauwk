@@ -202,6 +202,28 @@ jobs:
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/direct.json" --write-out '%{http_code}' --request POST http://127.0.0.1:6410/api/conversations/direct --header "Origin: $origin" --header "$auth1" --header 'Content-Type: application/json' --data "$payload")"
           test "$status" = "201"
           conversation="$(jq -r '.id' "$RUNNER_TEMP/direct.json")"
+          peer_user_id="$(jq -r --arg username "$user2" '.members[] | select(.username == $username) | .user_id' "$RUNNER_TEMP/direct.json")"
+          avatar_data="$(python3 - <<'PY'
+          import base64, struct, zlib
+          def chunk(kind, data):
+              return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+          raw = b"\x00\x55\x99\xcc"
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+          print(base64.b64encode(png).decode())
+          PY
+          )"
+          avatar_payload="$(jq -cn --arg data "$avatar_data" '{content_type:"image/png",data:$data}')"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request PUT http://127.0.0.1:6410/api/auth/profile/avatar --header "Origin: $origin" --header "$auth2" --header 'Content-Type: application/json' --data "$avatar_payload")"
+          test "$status" = "204"
+          curl --fail --silent --show-error http://127.0.0.1:6410/api/conversations --header "$auth1" | jq -e --arg peer "$peer_user_id" --arg url "/api/users/$peer_user_id/avatar" 'any(.[]; any(.members[]; .user_id == $peer and .avatar_url == $url))'
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/peer-avatar.png" --dump-header "$RUNNER_TEMP/peer-avatar.headers" --write-out '%{http_code}' "http://127.0.0.1:6410/api/users/$peer_user_id/avatar" --header "$auth1")"
+          test "$status" = "200"
+          grep -qi '^content-type: image/png' "$RUNNER_TEMP/peer-avatar.headers"
+          printf '\\211PNG\\r\\n\\032\\n' > "$RUNNER_TEMP/peer-avatar-signature.bin"
+          head -c 8 "$RUNNER_TEMP/peer-avatar.png" > "$RUNNER_TEMP/peer-avatar-download-signature.bin"
+          cmp "$RUNNER_TEMP/peer-avatar-signature.bin" "$RUNNER_TEMP/peer-avatar-download-signature.bin"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6410/api/users/$peer_user_id/avatar)"
+          test "$status" = "401"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/devices/self" --header "Origin: $origin" --header "$auth1")"
           test "$status" = "204"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST "http://127.0.0.1:6410/api/conversations/$conversation/devices/self" --header "Origin: $origin" --header "$auth2")"
