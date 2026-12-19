@@ -532,10 +532,15 @@
         for (const target of targets) {
           const keyPackage = client.decodeBundle(target.bundle);
           const expectedIdentity = new TextEncoder().encode(target.user_id + ":" + target.device_id);
-          const { commit, welcome } = await client.addMember(conversationId, keyPackage, expectedIdentity);
-          await sendProtocolEnvelope(conversationId, "commit", commit);
+          const membership = await client.addMember(conversationId, keyPackage, expectedIdentity);
+          if (membership.alreadyMember) {
+            // The previous attempt already committed this device to MLS. A missing
+            // acknowledgement must never trigger a duplicate Add proposal.
+            continue;
+          }
+          await sendProtocolEnvelope(conversationId, "commit", membership.commit);
           await client.mergePendingCommit(conversationId);
-          await sendProtocolEnvelope(conversationId, "welcome", welcome, target.device_id);
+          await sendProtocolEnvelope(conversationId, "welcome", membership.welcome, target.device_id);
           invited = true;
         }
         if (invited && conversation.kind === "group" && conversation.name) {
