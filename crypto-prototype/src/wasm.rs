@@ -19,6 +19,7 @@ const PQ_SUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_ML
 struct AddMemberOutput {
     commit: Vec<u8>,
     welcome: Vec<u8>,
+    already_member: bool,
 }
 
 /// Browser-facing OpenMLS state manager. Private MLS state remains inside the
@@ -158,11 +159,22 @@ impl LauwkCryptoState {
         let mut group = MlsGroup::load(self.provider.storage(), &group_id)
             .map_err(|error| JsValue::from_str(&format!("load MLS group: {error:?}")))?
             .ok_or_else(|| JsValue::from_str("MLS group not found"))?;
+        // Invitation retries are idempotent: if this exact device identity is already
+        // in the group, do not create a second Add proposal using its reused signature key.
+        if group.members().any(|member| {
+            member.credential.credential_type() == CredentialType::Basic
+                && member.credential.serialized_content() == expected_identity.as_slice()
+        }) {
+            return serde_wasm_bindgen::to_value(&AddMemberOutput {
+                commit: Vec::new(), welcome: Vec::new(), already_member: true,
+            }).map_err(|error| JsValue::from_str(&format!("encode MLS result: {error}")));
+        }
         let (commit, welcome, _) = group.add_members(&self.provider, &signer, &[key_package])
             .map_err(|error| JsValue::from_str(&format!("add MLS member: {error:?}")))?;
         let output = AddMemberOutput {
             commit: commit.to_bytes().map_err(|error| JsValue::from_str(&format!("commit encoding: {error:?}")))?,
             welcome: welcome.to_bytes().map_err(|error| JsValue::from_str(&format!("welcome encoding: {error:?}")))?,
+            already_member: false,
         };
         serde_wasm_bindgen::to_value(&output)
             .map_err(|error| JsValue::from_str(&format!("encode MLS result: {error}")))
