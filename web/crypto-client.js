@@ -194,8 +194,9 @@ function createCryptoFacade({ state, accountId, deviceId, identity, signaturePub
         const result = state.add_member(uuidBytes(conversationId), keyPackage, new Uint8Array(expectedIdentity));
         await persist();
         return {
-          commit: new Uint8Array(result.commit),
-          welcome: new Uint8Array(result.welcome),
+          alreadyMember: Boolean(result.already_member),
+          commit: new Uint8Array(result.commit || []),
+          welcome: new Uint8Array(result.welcome || []),
         };
       });
     },
