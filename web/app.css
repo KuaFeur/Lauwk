@@ -127,3 +127,67 @@ body{min-height:100svh}button,input{font:inherit}button{color:inherit;cursor:poi
 .otp-qr-image{display:block;width:min(100%,256px);height:auto;padding:10px;border-radius:10px;background:#fff;image-rendering:pixelated}
 .otp-qr-caption{max-width:260px;margin:0;color:var(--muted);font-size:10px;line-height:1.7;text-align:center}
 .otp-secret-input{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.08em}
+
+
+/* Refined message composer — aligned with the landing-page conversation preview. */
+.composer{
+  height:auto;
+  min-height:82px;
+  gap:11px;
+  padding:13px 22px;
+  border-top:1px solid var(--line);
+  background:color-mix(in srgb,var(--surface) 92%,transparent);
+}
+.composer>input[type="text"]{
+  height:54px;
+  padding:0 20px;
+  border:1px solid color-mix(in srgb,var(--accent) 15%,var(--line));
+  border-radius:999px;
+  background:var(--surface-2);
+  font-family:inherit;
+  font-size:12px;
+  transition:border-color .18s,background .18s,box-shadow .18s;
+}
+.composer>input[type="text"]:focus{
+  border-color:color-mix(in srgb,var(--accent) 52%,var(--line));
+  background:var(--surface);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 9%,transparent);
+}
+.composer>input[type="text"]::placeholder{color:var(--muted)}
+.composer .composer-attach{
+  width:46px;height:46px;flex:none;
+  display:grid;place-items:center;
+  border:1px solid var(--line);
+  border-radius:50%;
+  background:var(--surface-2);
+  color:var(--muted);
+  transition:background .18s,color .18s,border-color .18s,transform .18s;
+}
+.composer .composer-attach:hover:not(:disabled){
+  border-color:var(--accent);background:var(--accent-soft);color:var(--accent);
+}
+.composer .composer-send{
+  width:50px;height:50px;flex:none;
+  display:grid;place-items:center;
+  border:0;border-radius:50%;
+  background:var(--accent);color:var(--accent-ink);
+  box-shadow:0 5px 16px color-mix(in srgb,var(--accent) 20%,transparent);
+  transition:transform .18s,box-shadow .18s,opacity .18s,background .18s;
+}
+.composer .composer-send .material-symbols-rounded{font-size:22px}
+.composer .composer-send:hover:not(:disabled){
+  transform:translateY(-1px) scale(1.035);
+  box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 28%,transparent);
+}
+.composer .composer-send:active:not(:disabled){transform:scale(.96)}
+.composer .composer-send:disabled{opacity:.42;box-shadow:none;cursor:not-allowed}
+@media(max-width:720px){
+  .composer{min-height:76px;padding:10px 13px;gap:9px}
+  .composer>input[type="text"]{height:52px;padding:0 17px;font-size:13px}
+  .composer .composer-attach{width:44px;height:44px}
+  .composer .composer-send{width:50px;height:50px}
+}
+@media(max-width:360px){
+  .composer{padding-left:9px;padding-right:9px;gap:7px}
+  .composer>input[type="text"]{padding:0 13px}
+}
