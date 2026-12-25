@@ -750,6 +750,10 @@
               console.error("Impossible de sécuriser la conversation " + conversation.id + " :", detail);
             }
           }
+        } else if (envelope.kind === "reaction") {
+          // Keep encrypted reactions pending until this device receives its MLS Welcome.
+        } else if (envelope.kind === "application" || envelope.kind === "metadata" || envelope.kind === "commit") {
+          // Preserve encrypted history until this device joins the MLS group.
         } else {
           await cryptoClient.markProcessed(conversation.id, key);
         }
