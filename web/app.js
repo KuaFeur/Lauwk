@@ -1113,6 +1113,7 @@
         renderMessageList(conversation, messages);
         renderedMessageSnapshot.set(conversation.id, snapshot);
       }
+      input.disabled = !groupReady;
       send.disabled = !groupReady;
       $("#attach-button").disabled = !groupReady;
     } catch (error) {
